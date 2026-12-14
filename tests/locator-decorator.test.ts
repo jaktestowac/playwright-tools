@@ -7,7 +7,7 @@ import {
   getOriginalLocator,
   EnhancedLocator,
   LocatorDecoratorConfig,
-  CustomLocatorMethod
+  CustomLocatorMethod,
 } from "../src/locator-decorator";
 
 // Mock the imported modules
@@ -100,7 +100,7 @@ describe("Locator Decorator", () => {
     });
 
     test("should add custom methods", async () => {
-      const customMethod: CustomLocatorMethod = async function(this: EnhancedLocator, text: string) {
+      const customMethod: CustomLocatorMethod = async function (this: EnhancedLocator, text: string) {
         await this.fill(text);
         return "custom result";
       };
@@ -121,7 +121,7 @@ describe("Locator Decorator", () => {
       const enhanced = createEnhancedLocator(mockLocator, {
         overrideMethods: ["click"],
         customMethods: {
-          click: async function(this: EnhancedLocator) {
+          click: async function (this: EnhancedLocator) {
             console.log("Custom click");
             return (this as any).originalClick();
           },
@@ -138,14 +138,14 @@ describe("Locator Decorator", () => {
       createEnhancedLocator(mockLocator, {
         allowOverrides: false,
         customMethods: {
-          click: async function() {
+          click: async function () {
             return "custom";
           },
         },
       });
 
       expect(consoleSpy).toHaveBeenCalledWith(
-        'Custom method "click" conflicts with existing locator method and overrides are disabled.'
+        'Custom method "click" conflicts with existing locator method and overrides are disabled.',
       );
 
       consoleSpy.mockRestore();
@@ -300,7 +300,7 @@ describe("Locator Decorator", () => {
         const enhanced = createEnhancedLocator(mockLocator);
 
         await expect(enhanced.pressKeys("Control+C")).rejects.toThrow(
-          "Cannot access page from locator for keyboard operations"
+          "Cannot access page from locator for keyboard operations",
         );
       });
     });
@@ -361,11 +361,7 @@ describe("Locator Decorator", () => {
         await enhanced.waitForEnabled(5000);
 
         expect(mockLocator.waitFor).toHaveBeenCalledWith({ state: "visible", timeout: 5000 });
-        expect(mockLocator.evaluate).toHaveBeenCalledWith(
-          expect.any(Function),
-          undefined,
-          { timeout: 5000 }
-        );
+        expect(mockLocator.evaluate).toHaveBeenCalledWith(expect.any(Function), undefined, { timeout: 5000 });
       });
     });
 
@@ -374,11 +370,7 @@ describe("Locator Decorator", () => {
         await enhanced.waitForDisabled(5000);
 
         expect(mockLocator.waitFor).toHaveBeenCalledWith({ state: "visible", timeout: 5000 });
-        expect(mockLocator.evaluate).toHaveBeenCalledWith(
-          expect.any(Function),
-          undefined,
-          { timeout: 5000 }
-        );
+        expect(mockLocator.evaluate).toHaveBeenCalledWith(expect.any(Function), undefined, { timeout: 5000 });
       });
     });
   });
@@ -388,7 +380,7 @@ describe("Locator Decorator", () => {
       const factory = createEnhancedLocatorFactory({
         enableEnhancedMethods: true,
         customMethods: {
-          highlight: async function() {
+          highlight: async function () {
             await this.evaluate((el: any) => {
               el.style.border = "2px solid red";
             });
@@ -402,7 +394,7 @@ describe("Locator Decorator", () => {
     test("should use factory to create enhanced locators", async () => {
       const factory = createEnhancedLocatorFactory({
         customMethods: {
-          highlight: async function() {
+          highlight: async function () {
             return "highlighted";
           },
         },
@@ -480,20 +472,21 @@ describe("Locator Decorator", () => {
 
     test("getOriginalLocator should prevent infinite loops with corrupted prototype chain", () => {
       const enhanced = createEnhancedLocator(mockLocator);
-      
+
       // Create a deep prototype chain that could cause many iterations
       let current = enhanced;
-      for (let i = 0; i < 150; i++) { // More than MAX_ITERATIONS (100)
+      for (let i = 0; i < 150; i++) {
+        // More than MAX_ITERATIONS (100)
         const newObj = Object.create(current);
         newObj.click = vi.fn(); // Add click method to make it look like a locator
         current = newObj;
       }
-      
-      const consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-      
+
+      const consoleSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
       // This should not cause an infinite loop and should hit the iteration limit
       const result = getOriginalLocator(current as any);
-      
+
       expect(result).toBe(current); // Should return the last object as fallback
       // No warning is expected here because a click method is found
       consoleSpy.mockRestore();
@@ -501,30 +494,33 @@ describe("Locator Decorator", () => {
 
     test("getOriginalLocator should handle prototype chain errors gracefully", () => {
       const enhanced = createEnhancedLocator(mockLocator);
-      
+
       // Create an object with a prototype that throws when accessed
       const problematicObject = Object.create(enhanced);
-      const throwingPrototype = new Proxy({}, {
-        getPrototypeOf() {
-          throw new Error('Prototype access denied');
-        }
-      });
+      const throwingPrototype = new Proxy(
+        {},
+        {
+          getPrototypeOf() {
+            throw new Error("Prototype access denied");
+          },
+        },
+      );
       Object.setPrototypeOf(problematicObject, throwingPrototype);
-      
-      const consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-      
+
+      const consoleSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
       // This should not throw and should handle the error gracefully
       const result = getOriginalLocator(problematicObject as any);
-      
+
       expect(result).toBe(problematicObject); // Should return the problematic object as fallback
       expect(consoleSpy).toHaveBeenCalledWith(
-        'Unable to traverse prototype chain in getOriginalLocator:',
-        expect.any(Error)
+        "Unable to traverse prototype chain in getOriginalLocator:",
+        expect.any(Error),
       );
       expect(consoleSpy).toHaveBeenCalledWith(
-        'Could not find original locator in prototype chain, returning enhanced locator'
+        "Could not find original locator in prototype chain, returning enhanced locator",
       );
-      
+
       consoleSpy.mockRestore();
     });
   });
@@ -556,7 +552,7 @@ describe("Locator Decorator", () => {
       const enhanced = createEnhancedLocator(mockLocator, {
         overrideMethods: ["click"],
         customMethods: {
-          click: async function(this: EnhancedLocator) {
+          click: async function (this: EnhancedLocator) {
             console.log("Custom click behavior");
             return (this as any).originalClick();
           },
@@ -577,7 +573,7 @@ describe("Locator Decorator", () => {
       const enhanced = createEnhancedLocator(mockLocator, {
         overrideMethods: ["fill"],
         customMethods: {
-          fill: async function(this: EnhancedLocator, text: string) {
+          fill: async function (this: EnhancedLocator, text: string) {
             return (this as any).originalFill(text);
           },
         },
@@ -642,4 +638,4 @@ describe("Locator Decorator", () => {
       expect(mockLocator.waitForFunction).toHaveBeenCalled();
     });
   });
-}); 
+});

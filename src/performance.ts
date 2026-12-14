@@ -17,11 +17,7 @@ export class PerformanceMonitor {
   /**
    * Measure the execution time of an async function
    */
-  async measure<T>(
-    operation: () => Promise<T>,
-    name: string,
-    context?: Record<string, any>
-  ): Promise<T> {
+  async measure<T>(operation: () => Promise<T>, name: string, context?: Record<string, any>): Promise<T> {
     if (!this.enabled) {
       return await operation();
     }
@@ -64,11 +60,7 @@ export class PerformanceMonitor {
   /**
    * Measure the execution time of a synchronous function
    */
-  measureSync<T>(
-    operation: () => T,
-    name: string,
-    context?: Record<string, any>
-  ): T {
+  measureSync<T>(operation: () => T, name: string, context?: Record<string, any>): T {
     if (!this.enabled) {
       return operation();
     }
@@ -182,9 +174,7 @@ export class PerformanceMonitor {
     const data = {
       timestamp: new Date().toISOString(),
       operations: Object.fromEntries(this.metrics),
-      summaries: Object.fromEntries(
-        Array.from(this.metrics.keys()).map((name) => [name, this.getSummary(name)])
-      ),
+      summaries: Object.fromEntries(Array.from(this.metrics.keys()).map((name) => [name, this.getSummary(name)])),
     };
     return JSON.stringify(data, null, 2);
   }
@@ -216,20 +206,12 @@ export const performanceMonitor = new PerformanceMonitor();
  * Decorator for measuring function performance
  */
 export function measurePerformance(name?: string) {
-  return function (
-    target: any,
-    propertyKey: string,
-    descriptor: PropertyDescriptor
-  ) {
+  return function (target: any, propertyKey: string, descriptor: PropertyDescriptor) {
     const method = descriptor.value;
     const operationName = name || `${target.constructor.name}.${propertyKey}`;
 
     descriptor.value = async function (...args: any[]) {
-      return await performanceMonitor.measure(
-        () => method.apply(this, args),
-        operationName,
-        { args: args.length }
-      );
+      return await performanceMonitor.measure(() => method.apply(this, args), operationName, { args: args.length });
     };
 
     return descriptor;
@@ -242,7 +224,7 @@ export function measurePerformance(name?: string) {
 export async function measurePerformanceTime<T>(
   operation: () => Promise<T>,
   name: string,
-  context?: Record<string, any>
+  context?: Record<string, any>,
 ): Promise<T> {
   return await performanceMonitor.measure(operation, name, context);
 }
@@ -250,11 +232,7 @@ export async function measurePerformanceTime<T>(
 /**
  * Utility function to measure performance of synchronous operations
  */
-export function measurePerformanceTimeSync<T>(
-  operation: () => T,
-  name: string,
-  context?: Record<string, any>
-): T {
+export function measurePerformanceTimeSync<T>(operation: () => T, name: string, context?: Record<string, any>): T {
   return performanceMonitor.measureSync(operation, name, context);
 }
 
@@ -357,4 +335,4 @@ export class PerformanceAlertMonitor extends PerformanceMonitor {
       console.log(`Details:`, alert.details);
     }
   }
-} 
+}

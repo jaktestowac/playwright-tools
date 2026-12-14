@@ -38,7 +38,7 @@ export const ERROR_CODES = {
 export function createError(
   message: string,
   code: keyof typeof ERROR_CODES,
-  context?: Record<string, any>
+  context?: Record<string, any>,
 ): PlaywrightToolsError {
   return new PlaywrightToolsError(message, ERROR_CODES[code], context);
 }
@@ -49,24 +49,20 @@ export function createError(
 export async function withErrorHandling<T>(
   operation: () => Promise<T>,
   errorCode: keyof typeof ERROR_CODES,
-  context?: Record<string, any>
+  context?: Record<string, any>,
 ): Promise<T> {
   try {
     return await operation();
   } catch (error) {
     const originalError = error as Error;
-    const enhancedError = createError(
-      originalError.message,
-      errorCode,
-      {
-        ...context,
-        originalError: {
-          name: originalError.name,
-          message: originalError.message,
-          stack: originalError.stack,
-        },
-      }
-    );
+    const enhancedError = createError(originalError.message, errorCode, {
+      ...context,
+      originalError: {
+        name: originalError.name,
+        message: originalError.message,
+        stack: originalError.stack,
+      },
+    });
     throw enhancedError;
   }
 }
@@ -77,42 +73,34 @@ export async function withErrorHandling<T>(
 export function handleTimeoutError(
   operation: string,
   timeout: number,
-  context?: Record<string, any>
+  context?: Record<string, any>,
 ): PlaywrightToolsError {
-  return createError(
-    `Operation "${operation}" timed out after ${timeout}ms`,
-    "TIMEOUT_EXCEEDED",
-    {
-      operation,
-      timeout,
-      ...context,
-    }
-  );
+  return createError(`Operation "${operation}" timed out after ${timeout}ms`, "TIMEOUT_EXCEEDED", {
+    operation,
+    timeout,
+    ...context,
+  });
 }
 
 /**
  * Validates input parameters and throws descriptive errors
  */
-export function validateInput(
-  value: any,
-  name: string,
-  type: string,
-  required: boolean = true
-): void {
+export function validateInput(value: any, name: string, type: string, required: boolean = true): void {
   if (required && (value === undefined || value === null)) {
-    throw createError(
-      `Parameter "${name}" is required but was ${value}`,
-      "INVALID_INPUT",
-      { parameter: name, type, value }
-    );
+    throw createError(`Parameter "${name}" is required but was ${value}`, "INVALID_INPUT", {
+      parameter: name,
+      type,
+      value,
+    });
   }
 
   if (value !== undefined && value !== null && typeof value !== type) {
-    throw createError(
-      `Parameter "${name}" must be of type "${type}" but got "${typeof value}"`,
-      "INVALID_INPUT",
-      { parameter: name, expectedType: type, actualType: typeof value, value }
-    );
+    throw createError(`Parameter "${name}" must be of type "${type}" but got "${typeof value}"`, "INVALID_INPUT", {
+      parameter: name,
+      expectedType: type,
+      actualType: typeof value,
+      value,
+    });
   }
 }
 
@@ -121,13 +109,12 @@ export function validateInput(
  */
 export function validateLocator(locator: any, name: string = "locator"): void {
   validateInput(locator, name, "object", true);
-  
+
   if (!locator || typeof locator.click !== "function") {
-    throw createError(
-      `Parameter "${name}" must be a valid Playwright locator`,
-      "INVALID_INPUT",
-      { parameter: name, type: typeof locator }
-    );
+    throw createError(`Parameter "${name}" must be a valid Playwright locator`, "INVALID_INPUT", {
+      parameter: name,
+      type: typeof locator,
+    });
   }
 }
 
@@ -136,23 +123,19 @@ export function validateLocator(locator: any, name: string = "locator"): void {
  */
 export function validatePage(page: any, name: string = "page"): void {
   validateInput(page, name, "object", true);
-  
+
   if (!page || typeof page.goto !== "function") {
-    throw createError(
-      `Parameter "${name}" must be a valid Playwright page`,
-      "INVALID_INPUT",
-      { parameter: name, type: typeof page }
-    );
+    throw createError(`Parameter "${name}" must be a valid Playwright page`, "INVALID_INPUT", {
+      parameter: name,
+      type: typeof page,
+    });
   }
 }
 
 /**
  * Creates a retryable error that can be caught and retried
  */
-export function createRetryableError(
-  message: string,
-  context?: Record<string, any>
-): PlaywrightToolsError {
+export function createRetryableError(message: string, context?: Record<string, any>): PlaywrightToolsError {
   return createError(message, "RETRY_EXHAUSTED", {
     retryable: true,
     ...context,
@@ -164,8 +147,7 @@ export function createRetryableError(
  */
 export function isRetryableError(error: Error): boolean {
   return (
-    error instanceof PlaywrightToolsError &&
-    (error.code === "TIMEOUT_EXCEEDED" || error.context?.retryable === true)
+    error instanceof PlaywrightToolsError && (error.code === "TIMEOUT_EXCEEDED" || error.context?.retryable === true)
   );
 }
 
@@ -174,11 +156,11 @@ export function isRetryableError(error: Error): boolean {
  */
 export function formatErrorMessage(error: PlaywrightToolsError): string {
   const parts = [`[${error.code}] ${error.message}`];
-  
+
   if (error.context && Object.keys(error.context).length > 0) {
     parts.push(`Context: ${JSON.stringify(error.context, null, 2)}`);
   }
-  
+
   return parts.join("\n");
 }
 
@@ -194,7 +176,7 @@ export function logError(error: PlaywrightToolsError, operation?: string): void 
     context: error.context,
     stack: error.stack,
   };
-  
+
   console.error("PlaywrightTools Error:", JSON.stringify(logData, null, 2));
 }
 
@@ -205,10 +187,7 @@ export const ERROR_RECOVERY = {
   /**
    * Attempts to recover from element not found errors
    */
-  async elementNotFound<T>(
-    operation: () => Promise<T>,
-    fallback?: () => Promise<T>
-  ): Promise<T> {
+  async elementNotFound<T>(operation: () => Promise<T>, fallback?: () => Promise<T>): Promise<T> {
     try {
       return await operation();
     } catch (error) {
@@ -229,10 +208,10 @@ export const ERROR_RECOVERY = {
     operation: () => Promise<T>,
     originalTimeout: number,
     reducedTimeout?: number,
-    maxRetries: number = 1
+    maxRetries: number = 1,
   ): Promise<T> {
     let retryCount = 0;
-    
+
     while (retryCount <= maxRetries) {
       try {
         return await operation();
@@ -247,7 +226,7 @@ export const ERROR_RECOVERY = {
         throw error;
       }
     }
-    
+
     throw new Error(`Operation failed after ${maxRetries + 1} attempts`);
   },
-}; 
+};

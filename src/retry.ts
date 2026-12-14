@@ -67,11 +67,11 @@ export async function retryAction<T>(
 
       // Calculate delay with exponential backoff, capped at maxDelay
       const delay = Math.min(baseDelay * Math.pow(2, attempt), maxDelay);
-      
+
       // Add a small random jitter to prevent thundering herd problems
       const jitter = Math.random() * 100;
       const totalDelay = delay + jitter;
-      
+
       await new Promise((resolve) => setTimeout(resolve, totalDelay));
     }
   }

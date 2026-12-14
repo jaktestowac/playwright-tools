@@ -99,12 +99,17 @@ describe("Playwright Helpers - New Utility Functions", () => {
     test("should validate URL pattern when provided", async () => {
       const mockToMatch = vi.fn();
       const mockExpect = vi.fn(() => ({
-        toMatch: mockToMatch
+        toMatch: mockToMatch,
       }));
-      
-      await safeNavigate(mockPage, "/dashboard", {
-        expectedUrlPattern: /\/dashboard/,
-      }, mockExpect);
+
+      await safeNavigate(
+        mockPage,
+        "/dashboard",
+        {
+          expectedUrlPattern: /\/dashboard/,
+        },
+        mockExpect,
+      );
 
       expect(mockPage.url).toHaveBeenCalled();
       expect(mockExpect).toHaveBeenCalledWith("https://example.com/dashboard");
@@ -665,11 +670,13 @@ describe("PerformanceMonitor - exportData", () => {
     monitor.measureSync(() => 24, "sync-op");
     // Record a failing operation
     try {
-      monitor.measureSync(() => { throw new Error("fail"); }, "fail-op");
+      monitor.measureSync(() => {
+        throw new Error("fail");
+      }, "fail-op");
     } catch (error) {
       // Expected error, continue
     }
-    
+
     const json = monitor.exportData();
     expect(typeof json).toBe("string");
     const parsed = JSON.parse(json);
@@ -686,7 +693,7 @@ describe("Error Handling", () => {
   let consoleSpy: any;
 
   beforeEach(() => {
-    consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
   });
 
   afterEach(() => {
@@ -697,7 +704,7 @@ describe("Error Handling", () => {
     test("should create error with message, code, and context", () => {
       const context = { element: "button", selector: "#submit" };
       const error = new PlaywrightToolsError("Element not found", "ELEMENT_NOT_FOUND", context);
-      
+
       expect(error.message).toBe("Element not found");
       expect(error.code).toBe("ELEMENT_NOT_FOUND");
       expect(error.context).toEqual(context);
@@ -707,7 +714,7 @@ describe("Error Handling", () => {
 
     test("should create error without context", () => {
       const error = new PlaywrightToolsError("Simple error", "TIMEOUT_EXCEEDED");
-      
+
       expect(error.message).toBe("Simple error");
       expect(error.code).toBe("TIMEOUT_EXCEEDED");
       expect(error.context).toEqual({});
@@ -736,7 +743,7 @@ describe("Error Handling", () => {
     test("should create PlaywrightToolsError with correct properties", () => {
       const context = { test: "data" };
       const error = createError("Test error", "ELEMENT_NOT_FOUND", context);
-      
+
       expect(error).toBeInstanceOf(PlaywrightToolsError);
       expect(error.message).toBe("Test error");
       expect(error.code).toBe(ERROR_CODES.ELEMENT_NOT_FOUND);
@@ -745,7 +752,7 @@ describe("Error Handling", () => {
 
     test("should create error without context", () => {
       const error = createError("Test error", "TIMEOUT_EXCEEDED");
-      
+
       expect(error.message).toBe("Test error");
       expect(error.code).toBe(ERROR_CODES.TIMEOUT_EXCEEDED);
       expect(error.context).toEqual({});
@@ -755,9 +762,9 @@ describe("Error Handling", () => {
   describe("withErrorHandling", () => {
     test("should return result when operation succeeds", async () => {
       const operation = vi.fn().mockResolvedValue("success");
-      
+
       const result = await withErrorHandling(operation, "ELEMENT_NOT_FOUND");
-      
+
       expect(result).toBe("success");
       expect(operation).toHaveBeenCalledTimes(1);
     });
@@ -766,10 +773,9 @@ describe("Error Handling", () => {
       const originalError = new Error("Original error");
       const operation = vi.fn().mockRejectedValue(originalError);
       const context = { element: "button" };
-      
-      await expect(withErrorHandling(operation, "ELEMENT_NOT_FOUND", context))
-        .rejects.toThrow(PlaywrightToolsError);
-      
+
+      await expect(withErrorHandling(operation, "ELEMENT_NOT_FOUND", context)).rejects.toThrow(PlaywrightToolsError);
+
       try {
         await withErrorHandling(operation, "ELEMENT_NOT_FOUND", context);
       } catch (error) {
@@ -786,7 +792,7 @@ describe("Error Handling", () => {
     test("should create timeout error with correct message and context", () => {
       const context = { page: "dashboard" };
       const error = handleTimeoutError("click", 5000, context);
-      
+
       expect(error).toBeInstanceOf(PlaywrightToolsError);
       expect(error.message).toBe('Operation "click" timed out after 5000ms');
       expect(error.code).toBe("TIMEOUT_EXCEEDED");
@@ -804,10 +810,8 @@ describe("Error Handling", () => {
     });
 
     test("should throw for missing required input", () => {
-      expect(() => validateInput(undefined, "name", "string"))
-        .toThrow(PlaywrightToolsError);
-      expect(() => validateInput(null, "age", "number"))
-        .toThrow(PlaywrightToolsError);
+      expect(() => validateInput(undefined, "name", "string")).toThrow(PlaywrightToolsError);
+      expect(() => validateInput(null, "age", "number")).toThrow(PlaywrightToolsError);
     });
 
     test("should not throw for optional null/undefined input", () => {
@@ -816,29 +820,23 @@ describe("Error Handling", () => {
     });
 
     test("should throw for type mismatch", () => {
-      expect(() => validateInput("string", "number", "number"))
-        .toThrow(PlaywrightToolsError);
-      expect(() => validateInput(42, "string", "string"))
-        .toThrow(PlaywrightToolsError);
+      expect(() => validateInput("string", "number", "number")).toThrow(PlaywrightToolsError);
+      expect(() => validateInput(42, "string", "string")).toThrow(PlaywrightToolsError);
     });
   });
 
   describe("validateLocator", () => {
     test("should not throw for valid locator", () => {
       const validLocator = { click: vi.fn() };
-      
+
       expect(() => validateLocator(validLocator)).not.toThrow();
     });
 
     test("should throw for invalid locator", () => {
-      expect(() => validateLocator(null))
-        .toThrow(PlaywrightToolsError);
-      expect(() => validateLocator(undefined))
-        .toThrow(PlaywrightToolsError);
-      expect(() => validateLocator({}))
-        .toThrow(PlaywrightToolsError);
-      expect(() => validateLocator({ otherMethod: vi.fn() }))
-        .toThrow(PlaywrightToolsError);
+      expect(() => validateLocator(null)).toThrow(PlaywrightToolsError);
+      expect(() => validateLocator(undefined)).toThrow(PlaywrightToolsError);
+      expect(() => validateLocator({})).toThrow(PlaywrightToolsError);
+      expect(() => validateLocator({ otherMethod: vi.fn() })).toThrow(PlaywrightToolsError);
     });
 
     test("should use custom parameter name in error", () => {
@@ -853,19 +851,15 @@ describe("Error Handling", () => {
   describe("validatePage", () => {
     test("should not throw for valid page", () => {
       const validPage = { goto: vi.fn() };
-      
+
       expect(() => validatePage(validPage)).not.toThrow();
     });
 
     test("should throw for invalid page", () => {
-      expect(() => validatePage(null))
-        .toThrow(PlaywrightToolsError);
-      expect(() => validatePage(undefined))
-        .toThrow(PlaywrightToolsError);
-      expect(() => validatePage({}))
-        .toThrow(PlaywrightToolsError);
-      expect(() => validatePage({ otherMethod: vi.fn() }))
-        .toThrow(PlaywrightToolsError);
+      expect(() => validatePage(null)).toThrow(PlaywrightToolsError);
+      expect(() => validatePage(undefined)).toThrow(PlaywrightToolsError);
+      expect(() => validatePage({})).toThrow(PlaywrightToolsError);
+      expect(() => validatePage({ otherMethod: vi.fn() })).toThrow(PlaywrightToolsError);
     });
 
     test("should use custom parameter name in error", () => {
@@ -881,7 +875,7 @@ describe("Error Handling", () => {
     test("should create retryable error with correct properties", () => {
       const context = { attempt: 3 };
       const error = createRetryableError("Retry failed", context);
-      
+
       expect(error).toBeInstanceOf(PlaywrightToolsError);
       expect(error.message).toBe("Retry failed");
       expect(error.code).toBe("RETRY_EXHAUSTED");
@@ -893,25 +887,25 @@ describe("Error Handling", () => {
   describe("isRetryableError", () => {
     test("should return true for timeout errors", () => {
       const timeoutError = createError("Timeout", "TIMEOUT_EXCEEDED");
-      
+
       expect(isRetryableError(timeoutError)).toBe(true);
     });
 
     test("should return true for errors with retryable flag", () => {
       const retryableError = createRetryableError("Retry failed");
-      
+
       expect(isRetryableError(retryableError)).toBe(true);
     });
 
     test("should return false for non-retryable errors", () => {
       const regularError = createError("Regular error", "ELEMENT_NOT_FOUND");
-      
+
       expect(isRetryableError(regularError)).toBe(false);
     });
 
     test("should return false for non-PlaywrightToolsError", () => {
       const regularError = new Error("Regular error");
-      
+
       expect(isRetryableError(regularError)).toBe(false);
     });
   });
@@ -920,14 +914,14 @@ describe("Error Handling", () => {
     test("should format error with code and message", () => {
       const error = createError("Test error", "ELEMENT_NOT_FOUND");
       const formatted = formatErrorMessage(error);
-      
+
       expect(formatted).toContain("[ELEMENT_NOT_FOUND] Test error");
     });
 
     test("should include context in formatted message", () => {
       const error = createError("Test error", "ELEMENT_NOT_FOUND", { element: "button" });
       const formatted = formatErrorMessage(error);
-      
+
       expect(formatted).toContain("[ELEMENT_NOT_FOUND] Test error");
       expect(formatted).toContain('"element": "button"');
     });
@@ -935,7 +929,7 @@ describe("Error Handling", () => {
     test("should handle error without context", () => {
       const error = createError("Test error", "TIMEOUT_EXCEEDED");
       const formatted = formatErrorMessage(error);
-      
+
       expect(formatted).toBe("[TIMEOUT_EXCEEDED] Test error");
     });
   });
@@ -943,32 +937,20 @@ describe("Error Handling", () => {
   describe("logError", () => {
     test("should log error with structured data", () => {
       const error = createError("Test error", "ELEMENT_NOT_FOUND", { element: "button" });
-      
+
       logError(error, "testOperation");
-      
-      expect(consoleSpy).toHaveBeenCalledWith(
-        "PlaywrightTools Error:",
-        expect.stringContaining("testOperation")
-      );
-      expect(consoleSpy).toHaveBeenCalledWith(
-        "PlaywrightTools Error:",
-        expect.stringContaining("ELEMENT_NOT_FOUND")
-      );
-      expect(consoleSpy).toHaveBeenCalledWith(
-        "PlaywrightTools Error:",
-        expect.stringContaining("Test error")
-      );
+
+      expect(consoleSpy).toHaveBeenCalledWith("PlaywrightTools Error:", expect.stringContaining("testOperation"));
+      expect(consoleSpy).toHaveBeenCalledWith("PlaywrightTools Error:", expect.stringContaining("ELEMENT_NOT_FOUND"));
+      expect(consoleSpy).toHaveBeenCalledWith("PlaywrightTools Error:", expect.stringContaining("Test error"));
     });
 
     test("should log error without operation", () => {
       const error = createError("Test error", "TIMEOUT_EXCEEDED");
-      
+
       logError(error);
-      
-      expect(consoleSpy).toHaveBeenCalledWith(
-        "PlaywrightTools Error:",
-        expect.stringContaining("TIMEOUT_EXCEEDED")
-      );
+
+      expect(consoleSpy).toHaveBeenCalledWith("PlaywrightTools Error:", expect.stringContaining("TIMEOUT_EXCEEDED"));
     });
   });
 
@@ -976,9 +958,9 @@ describe("Error Handling", () => {
     describe("elementNotFound", () => {
       test("should return result when operation succeeds", async () => {
         const operation = vi.fn().mockResolvedValue("success");
-        
+
         const result = await ERROR_RECOVERY.elementNotFound(operation);
-        
+
         expect(result).toBe("success");
         expect(operation).toHaveBeenCalledTimes(1);
       });
@@ -986,9 +968,9 @@ describe("Error Handling", () => {
       test("should call fallback when element not found error occurs", async () => {
         const operation = vi.fn().mockRejectedValue(createError("Not found", "ELEMENT_NOT_FOUND"));
         const fallback = vi.fn().mockResolvedValue("fallback result");
-        
+
         const result = await ERROR_RECOVERY.elementNotFound(operation, fallback);
-        
+
         expect(result).toBe("fallback result");
         expect(operation).toHaveBeenCalledTimes(1);
         expect(fallback).toHaveBeenCalledTimes(1);
@@ -996,17 +978,15 @@ describe("Error Handling", () => {
 
       test("should throw error when fallback is not provided", async () => {
         const operation = vi.fn().mockRejectedValue(createError("Not found", "ELEMENT_NOT_FOUND"));
-        
-        await expect(ERROR_RECOVERY.elementNotFound(operation))
-          .rejects.toThrow(PlaywrightToolsError);
+
+        await expect(ERROR_RECOVERY.elementNotFound(operation)).rejects.toThrow(PlaywrightToolsError);
       });
 
       test("should throw non-element-not-found errors", async () => {
         const operation = vi.fn().mockRejectedValue(createError("Other error", "TIMEOUT_EXCEEDED"));
         const fallback = vi.fn().mockResolvedValue("fallback result");
-        
-        await expect(ERROR_RECOVERY.elementNotFound(operation, fallback))
-          .rejects.toThrow(PlaywrightToolsError);
+
+        await expect(ERROR_RECOVERY.elementNotFound(operation, fallback)).rejects.toThrow(PlaywrightToolsError);
         expect(fallback).not.toHaveBeenCalled();
       });
     });
@@ -1014,36 +994,35 @@ describe("Error Handling", () => {
     describe("timeoutExceeded", () => {
       test("should return result when operation succeeds", async () => {
         const operation = vi.fn().mockResolvedValue("success");
-        
+
         const result = await ERROR_RECOVERY.timeoutExceeded(operation, 5000);
-        
+
         expect(result).toBe("success");
         expect(operation).toHaveBeenCalledTimes(1);
       });
 
       test("should retry with reduced timeout when timeout error occurs", async () => {
-        const operation = vi.fn()
+        const operation = vi
+          .fn()
           .mockRejectedValueOnce(createError("Timeout", "TIMEOUT_EXCEEDED"))
           .mockResolvedValueOnce("success");
-        
+
         const result = await ERROR_RECOVERY.timeoutExceeded(operation, 5000, 2000);
-        
+
         expect(result).toBe("success");
         expect(operation).toHaveBeenCalledTimes(2);
       });
 
       test("should throw error when reduced timeout is not provided", async () => {
         const operation = vi.fn().mockRejectedValue(createError("Timeout", "TIMEOUT_EXCEEDED"));
-        
-        await expect(ERROR_RECOVERY.timeoutExceeded(operation, 5000))
-          .rejects.toThrow(PlaywrightToolsError);
+
+        await expect(ERROR_RECOVERY.timeoutExceeded(operation, 5000)).rejects.toThrow(PlaywrightToolsError);
       });
 
       test("should throw non-timeout errors", async () => {
         const operation = vi.fn().mockRejectedValue(createError("Other error", "ELEMENT_NOT_FOUND"));
-        
-        await expect(ERROR_RECOVERY.timeoutExceeded(operation, 5000, 2000))
-          .rejects.toThrow(PlaywrightToolsError);
+
+        await expect(ERROR_RECOVERY.timeoutExceeded(operation, 5000, 2000)).rejects.toThrow(PlaywrightToolsError);
       });
     });
   });

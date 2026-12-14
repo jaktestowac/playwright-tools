@@ -8,10 +8,10 @@ type ExpectFunction = typeof ExpectType;
 
 /**
  * Assert that multiple elements are visible with support for both sequential and concurrent execution.
- * 
- * **Sequential mode (default)**: Checks each element one by one, making it easier to identify 
+ *
+ * **Sequential mode (default)**: Checks each element one by one, making it easier to identify
  * which specific element failed during debugging.
- * 
+ *
  * **Concurrent mode**: Uses Promise.all to check all elements simultaneously for better performance,
  * especially useful when checking many elements or when network latency is a factor.
  *
@@ -31,36 +31,34 @@ type ExpectFunction = typeof ExpectType;
  *   page.getByRole('link', { name: 'About' }),
  *   page.getByRole('link', { name: 'Contact' })
  * ];
- * 
+ *
  * // Sequential assertions (default) - best for debugging
  * await expectElementsToBeVisible(navigationElements, expect);
- * 
+ *
  * // Soft assertions - continue checking even if some fail
  * await expectElementsToBeVisible(navigationElements, expect, { soft: true });
- * 
+ *
  * // Concurrent assertions - faster execution, all elements checked simultaneously
  * await expectElementsToBeVisible(navigationElements, expect, { concurrent: true });
- * 
+ *
  * // Combined options - soft + concurrent with custom timeout
- * await expectElementsToBeVisible(navigationElements, expect, { 
- *   soft: true, 
- *   concurrent: true, 
- *   timeout: 10000 
+ * await expectElementsToBeVisible(navigationElements, expect, {
+ *   soft: true,
+ *   concurrent: true,
+ *   timeout: 10000
  * });
  * ```
  */
 export async function expectElementsToBeVisible(
-  locators: Locator[], 
-  expect: ExpectFunction, 
-  options: AssertionOptions = {}
+  locators: Locator[],
+  expect: ExpectFunction,
+  options: AssertionOptions = {},
 ): Promise<void> {
   const { soft = false, concurrent = false } = options;
   const expectFn = soft ? expect.soft : expect;
-  
+
   if (concurrent) {
-    await expectAll(locators.map(locator => 
-      () => expectFn(locator).toBeVisible({ timeout: options.timeout })
-    ));
+    await expectAll(locators.map((locator) => () => expectFn(locator).toBeVisible({ timeout: options.timeout })));
   } else {
     for (const locator of locators) {
       await expectFn(locator).toBeVisible({ timeout: options.timeout });
@@ -84,7 +82,7 @@ export async function expectElementsToBeVisible(
  *   () => expect(page.getByText('Welcome')).toBeVisible(),
  *   () => expect(page.getByRole('button', { name: 'Login' })).toBeEnabled(),
  * ]);
- * 
+ *
  * // Using promise array
  * await expectAll([
  *   expect(page.getByText('Welcome')).toBeVisible(),
@@ -96,10 +94,10 @@ export async function expectAll(expectations: (() => Promise<void>)[]): Promise<
 export async function expectAll(assertions: Promise<void>[]): Promise<void>;
 export async function expectAll(input: (() => Promise<void>)[] | Promise<void>[]): Promise<void> {
   if (input.length === 0) return;
-  
+
   // If first element is a function, treat as function array
-  if (typeof input[0] === 'function') {
-    await Promise.all((input as (() => Promise<void>)[]).map(fn => fn()));
+  if (typeof input[0] === "function") {
+    await Promise.all((input as (() => Promise<void>)[]).map((fn) => fn()));
   } else {
     await Promise.all(input as Promise<void>[]);
   }

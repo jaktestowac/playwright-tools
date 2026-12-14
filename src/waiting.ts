@@ -93,13 +93,15 @@ export async function waitForAnyCondition(
     const timeoutId = setTimeout(() => {
       reject(new Error(`None of the conditions were met within ${timeout}ms`));
     }, timeout);
-    
+
     // Clean up timeout if any condition succeeds
-    Promise.race(promises).then(() => {
-      clearTimeout(timeoutId);
-    }).catch(() => {
-      // Ignore errors from individual conditions
-    });
+    Promise.race(promises)
+      .then(() => {
+        clearTimeout(timeoutId);
+      })
+      .catch(() => {
+        // Ignore errors from individual conditions
+      });
   });
 
   return Promise.race([...promises, timeoutPromise]);

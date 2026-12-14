@@ -1,10 +1,10 @@
 import type { Page, Request, Response } from "@playwright/test";
-import { 
-  NetworkRequestData, 
-  NetworkResponseData, 
-  NetworkEvent, 
-  NetworkMonitoringOptions, 
-  NetworkMonitoringReport 
+import {
+  NetworkRequestData,
+  NetworkResponseData,
+  NetworkEvent,
+  NetworkMonitoringOptions,
+  NetworkMonitoringReport,
 } from "./types";
 
 /**

@@ -19,13 +19,13 @@ import { SafeInteractionOptions } from "./types";
  * ```typescript
  * // Basic usage - throws on error
  * await safeClick(page.getByRole('button', { name: 'Submit' }));
- * 
+ *
  * // With error handling - returns false on error
- * const clicked = await safeClick(page.locator('#optional-button'), { 
+ * const clicked = await safeClick(page.locator('#optional-button'), {
  *   catchErrors: true,
- *   timeout: 5000 
+ *   timeout: 5000
  * });
- * 
+ *
  * // With custom error handler
  * await safeClick(page.locator('#button'), {
  *   catchErrors: true,
@@ -35,7 +35,7 @@ import { SafeInteractionOptions } from "./types";
  */
 export async function safeClick(locator: Locator, options?: SafeInteractionOptions): Promise<boolean> {
   const { catchErrors = false, onError, timeout, ...clickOptions } = options || {};
-  
+
   try {
     await locator.waitFor({ state: "visible", timeout });
     // Only pass clickOptions if they contain actual values
@@ -47,15 +47,15 @@ export async function safeClick(locator: Locator, options?: SafeInteractionOptio
     return true;
   } catch (error) {
     const context = `safeClick on ${await getLocatorDescription(locator)}`;
-    
+
     if (onError) {
       onError(error as Error, context);
     }
-    
+
     if (catchErrors) {
       return false;
     }
-    
+
     throw error;
   }
 }
@@ -79,17 +79,17 @@ export async function safeClick(locator: Locator, options?: SafeInteractionOptio
  * ```typescript
  * // Basic usage - throws on error
  * await safeFill(page.getByLabel('Username'), 'john.doe');
- * 
+ *
  * // With error handling - returns false on error
- * const filled = await safeFill(page.locator('#optional-input'), 'value', { 
+ * const filled = await safeFill(page.locator('#optional-input'), 'value', {
  *   catchErrors: true,
- *   timeout: 5000 
+ *   timeout: 5000
  * });
  * ```
  */
 export async function safeFill(locator: Locator, text: string, options?: SafeInteractionOptions): Promise<boolean> {
   const { catchErrors = false, onError, timeout, ...fillOptions } = options || {};
-  
+
   try {
     await locator.waitFor({ state: "visible", timeout });
     await locator.clear();
@@ -102,15 +102,15 @@ export async function safeFill(locator: Locator, text: string, options?: SafeInt
     return true;
   } catch (error) {
     const context = `safeFill on ${await getLocatorDescription(locator)} with text: "${text}"`;
-    
+
     if (onError) {
       onError(error as Error, context);
     }
-    
+
     if (catchErrors) {
       return false;
     }
-    
+
     throw error;
   }
 }
@@ -137,7 +137,7 @@ export async function safeFill(locator: Locator, text: string, options?: SafeInt
  *   { locator: page.getByLabel('Email'), value: 'john@example.com' },
  *   { locator: page.getByLabel('Password'), value: 'securepass123' }
  * ]);
- * 
+ *
  * // With error handling - continues on errors
  * const results = await fillForm([
  *   { locator: page.locator('#required'), value: 'required' },
@@ -145,24 +145,29 @@ export async function safeFill(locator: Locator, text: string, options?: SafeInt
  * ], { catchErrors: true });
  * ```
  */
-export async function fillForm(formData: Array<{ locator: Locator; value: string }>, options?: SafeInteractionOptions): Promise<boolean> {
+export async function fillForm(
+  formData: Array<{ locator: Locator; value: string }>,
+  options?: SafeInteractionOptions,
+): Promise<boolean> {
   const { catchErrors = false, onError, ...fillOptions } = options || {};
-  
+
   try {
-    const promises = formData.map(({ locator, value }) => safeFill(locator, value, { ...fillOptions, catchErrors: false }));
+    const promises = formData.map(({ locator, value }) =>
+      safeFill(locator, value, { ...fillOptions, catchErrors: false }),
+    );
     await Promise.all(promises);
     return true;
   } catch (error) {
     const context = `fillForm with ${formData.length} fields`;
-    
+
     if (onError) {
       onError(error as Error, context);
     }
-    
+
     if (catchErrors) {
       return false;
     }
-    
+
     throw error;
   }
 }
@@ -173,9 +178,9 @@ export async function fillForm(formData: Array<{ locator: Locator; value: string
 async function getLocatorDescription(locator: Locator): Promise<string> {
   try {
     // Try to get the selector string
-    const selector = await locator.evaluate(el => {
+    const selector = await locator.evaluate((el) => {
       if (el.id) return `#${el.id}`;
-      if (el.className) return `.${el.className.split(' ')[0]}`;
+      if (el.className) return `.${el.className.split(" ")[0]}`;
       return el.tagName.toLowerCase();
     });
     return selector;

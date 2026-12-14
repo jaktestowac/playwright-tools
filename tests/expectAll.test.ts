@@ -25,12 +25,8 @@ describe("expectAll function overloads", () => {
 
     test("should handle async functions with different timing", async () => {
       const fastFn = vi.fn().mockResolvedValue(undefined);
-      const slowFn = vi.fn().mockImplementation(() => 
-        new Promise(resolve => setTimeout(resolve, 100))
-      );
-      const mediumFn = vi.fn().mockImplementation(() => 
-        new Promise(resolve => setTimeout(resolve, 50))
-      );
+      const slowFn = vi.fn().mockImplementation(() => new Promise((resolve) => setTimeout(resolve, 100)));
+      const mediumFn = vi.fn().mockImplementation(() => new Promise((resolve) => setTimeout(resolve, 50)));
 
       const startTime = Date.now();
       await expectAll([fastFn, slowFn, mediumFn]);
@@ -65,8 +61,8 @@ describe("expectAll function overloads", () => {
 
     test("should handle promises with different resolution times", async () => {
       const fastPromise = Promise.resolve();
-      const slowPromise = new Promise<void>(resolve => setTimeout(() => resolve(), 100));
-      const mediumPromise = new Promise<void>(resolve => setTimeout(() => resolve(), 50));
+      const slowPromise = new Promise<void>((resolve) => setTimeout(() => resolve(), 100));
+      const mediumPromise = new Promise<void>((resolve) => setTimeout(() => resolve(), 50));
 
       const startTime = Date.now();
       await expectAll([fastPromise, slowPromise, mediumPromise]);
@@ -120,9 +116,15 @@ describe("expectAll function overloads", () => {
 
     test("should handle purely synchronous functions", async () => {
       let counter = 0;
-      const syncFn1 = vi.fn().mockImplementation(() => { counter++; });
-      const syncFn2 = vi.fn().mockImplementation(() => { counter += 2; });
-      const syncFn3 = vi.fn().mockImplementation(() => { counter += 3; });
+      const syncFn1 = vi.fn().mockImplementation(() => {
+        counter++;
+      });
+      const syncFn2 = vi.fn().mockImplementation(() => {
+        counter += 2;
+      });
+      const syncFn3 = vi.fn().mockImplementation(() => {
+        counter += 3;
+      });
 
       await expectAll([syncFn1, syncFn2, syncFn3]);
 
@@ -143,20 +145,20 @@ describe("expectAll function overloads", () => {
 
     test("should handle mixed timing: sync, fast async, slow async", async () => {
       let executionOrder: string[] = [];
-      
+
       const syncFn = vi.fn().mockImplementation(() => {
         executionOrder.push("sync");
       });
-      
+
       const fastAsyncFn = vi.fn().mockImplementation(async () => {
         executionOrder.push("fast-start");
-        await new Promise(resolve => setTimeout(resolve, 10));
+        await new Promise((resolve) => setTimeout(resolve, 10));
         executionOrder.push("fast-end");
       });
-      
+
       const slowAsyncFn = vi.fn().mockImplementation(async () => {
         executionOrder.push("slow-start");
-        await new Promise(resolve => setTimeout(resolve, 50));
+        await new Promise((resolve) => setTimeout(resolve, 50));
         executionOrder.push("slow-end");
       });
 
@@ -172,13 +174,11 @@ describe("expectAll function overloads", () => {
 
   describe("array input variations", () => {
     test("should handle large arrays of functions", async () => {
-      const functions = Array.from({ length: 100 }, (_, i) => 
-        vi.fn().mockImplementation(() => Promise.resolve(i))
-      );
+      const functions = Array.from({ length: 100 }, (_, i) => vi.fn().mockImplementation(() => Promise.resolve(i)));
 
       await expectAll(functions);
 
-      functions.forEach(fn => {
+      functions.forEach((fn) => {
         expect(fn).toHaveBeenCalledTimes(1);
       });
     });
@@ -192,10 +192,10 @@ describe("expectAll function overloads", () => {
     test("should handle sparse arrays (with undefined elements)", async () => {
       const fn1 = vi.fn().mockResolvedValue(undefined);
       const fn2 = vi.fn().mockResolvedValue(undefined);
-      
+
       // Create sparse array with undefined in the middle
       const sparseArray: (() => Promise<void>)[] = [fn1, undefined as any, fn2];
-      
+
       // This should fail because undefined is not a function
       await expect(expectAll(sparseArray)).rejects.toThrow();
     });
@@ -227,13 +227,13 @@ describe("expectAll function overloads", () => {
     test("should handle multiple failing functions and report first error", async () => {
       const error1 = new Error("First error");
       const error2 = new Error("Second error");
-      
-      const failFn1 = vi.fn().mockImplementation(() => 
-        new Promise((_, reject) => setTimeout(() => reject(error1), 10))
-      );
-      const failFn2 = vi.fn().mockImplementation(() => 
-        new Promise((_, reject) => setTimeout(() => reject(error2), 20))
-      );
+
+      const failFn1 = vi
+        .fn()
+        .mockImplementation(() => new Promise((_, reject) => setTimeout(() => reject(error1), 10)));
+      const failFn2 = vi
+        .fn()
+        .mockImplementation(() => new Promise((_, reject) => setTimeout(() => reject(error2), 20)));
 
       try {
         await expectAll([failFn1, failFn2]);
@@ -254,22 +254,22 @@ describe("expectAll function overloads", () => {
   describe("performance characteristics", () => {
     test("should execute functions truly concurrently", async () => {
       let executionOrder: number[] = [];
-      
+
       const fn1 = vi.fn().mockImplementation(async () => {
         executionOrder.push(1);
-        await new Promise(resolve => setTimeout(resolve, 50));
+        await new Promise((resolve) => setTimeout(resolve, 50));
         executionOrder.push(1);
       });
-      
+
       const fn2 = vi.fn().mockImplementation(async () => {
         executionOrder.push(2);
-        await new Promise(resolve => setTimeout(resolve, 30));
+        await new Promise((resolve) => setTimeout(resolve, 30));
         executionOrder.push(2);
       });
-      
+
       const fn3 = vi.fn().mockImplementation(async () => {
         executionOrder.push(3);
-        await new Promise(resolve => setTimeout(resolve, 10));
+        await new Promise((resolve) => setTimeout(resolve, 10));
         executionOrder.push(3);
       });
 
@@ -281,17 +281,15 @@ describe("expectAll function overloads", () => {
     });
 
     test("should fail fast on first rejection", async () => {
-      const slowFn = vi.fn().mockImplementation(() => 
-        new Promise(resolve => setTimeout(resolve, 200))
-      );
-      const fastFailingFn = vi.fn().mockImplementation(() => 
-        new Promise((_, reject) => setTimeout(() => reject(new Error("Fast fail")), 50))
-      );
+      const slowFn = vi.fn().mockImplementation(() => new Promise((resolve) => setTimeout(resolve, 200)));
+      const fastFailingFn = vi
+        .fn()
+        .mockImplementation(() => new Promise((_, reject) => setTimeout(() => reject(new Error("Fast fail")), 50)));
 
       const startTime = Date.now();
-      
+
       await expect(expectAll([slowFn, fastFailingFn])).rejects.toThrow("Fast fail");
-      
+
       const duration = Date.now() - startTime;
       expect(duration).toBeLessThan(100); // Should fail before slow function completes
     });

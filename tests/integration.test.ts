@@ -95,7 +95,7 @@ describe("Playwright Helpers - Integration Tests", () => {
       const existenceChecks = await Promise.all(mockLocators.map((locator) => elementExists(locator)));
       expect(existenceChecks).toEqual([true, true, true, true]);
     });
-    
+
     test("should handle mixed success and failure scenarios", async () => {
       // Make second locator fail
       mockLocators[1].waitFor.mockRejectedValue(new Error("Element 2 not found"));
