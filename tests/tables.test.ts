@@ -2,8 +2,6 @@ import { describe, expect, test, vi } from "vitest";
 import type { Locator } from "@playwright/test";
 import { extractTableData, findTableCell, getTableRow } from "../src/tables";
 
-type Cell = { text: string };
-
 function createMockTable(rowsData: string[][]) {
   // Create stable per-cell locators so `nth(i)` returns the same instance.
   const rowLocators = rowsData.map((row, rowIndex) => {

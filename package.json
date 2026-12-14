@@ -106,7 +106,18 @@
       "types": "./dist/performance.d.ts",
       "import": "./dist/performance.mjs",
       "require": "./dist/performance.js"
-    }
+    },
+    "./components": {
+      "types": "./dist/components.d.ts",
+      "import": "./dist/components.mjs",
+      "require": "./dist/components.js"
+    },
+    "./locator-decorator": {
+      "types": "./dist/locator-decorator.d.ts",
+      "import": "./dist/locator-decorator.mjs",
+      "require": "./dist/locator-decorator.js"
+    },
+    "./package.json": "./package.json"
   },
   "files": [
     "dist"
@@ -121,12 +132,14 @@
     "build:types": "tsc --project tsconfig.declarations.json",
     "prepare": "npm run build",
     "test": "vitest run",
+    "test:browser": "playwright test --config tests/browser/playwright.config.ts",
+    "test:all": "npm run test && npm run test:browser",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
-    "lint": "eslint src/**/*.ts tests/**/*.ts examples/**/*.ts",
-    "lint:fix": "eslint src/**/*.ts tests/**/*.ts examples/**/*.ts --fix",
-    "format": "prettier --write src/**/*.ts tests/**/*.ts examples/**/*.ts",
-    "format:check": "prettier --check src/**/*.ts tests/**/*.ts examples/**/*.ts",
+    "lint": "eslint \"src/**/*.ts\" \"tests/*.ts\" \"tests/browser/**/*.ts\"",
+    "lint:fix": "eslint \"src/**/*.ts\" \"tests/*.ts\" \"tests/browser/**/*.ts\" --fix",
+    "format": "prettier --write \"src/**/*.ts\" \"tests/*.ts\" \"tests/browser/**/*.ts\"",
+    "format:check": "prettier --check \"src/**/*.ts\" \"tests/*.ts\" \"tests/browser/**/*.ts\"",
     "type-check": "tsc --noEmit",
     "npm:patch": "npm version patch",
     "npm:minor": "npm version minor",

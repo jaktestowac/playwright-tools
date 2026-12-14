@@ -37,7 +37,7 @@ export function createNetworkMonitor(page: Page, options: NetworkMonitoringOptio
   const requestMap = new Map<Request, NetworkRequestData>();
   let isMonitoring = false;
   let startTime: number;
-  let endTime: number;
+  let endTime: number | undefined;
   const defaultOptions = {
     captureRequestBodies: false,
     captureResponseBodies: false,
@@ -50,9 +50,24 @@ export function createNetworkMonitor(page: Page, options: NetworkMonitoringOptio
     slowRequestThreshold: 1000,
     maxEvents: 10000,
     onError: () => {}, // Default no-op error handler
-    ...options,
+    // Skip explicit `undefined` values so they do not overwrite the defaults
+    // (e.g. `{ methodFilter: undefined }` would crash inside the event handlers).
+    ...(Object.fromEntries(
+      Object.entries(options).filter(([, value]) => value !== undefined),
+    ) as NetworkMonitoringOptions),
   };
   let requestCounter = 0;
+
+  // Event handlers still running (they await headers/bodies); stop() waits for them.
+  const pending = new Set<Promise<void>>();
+  function tracked<T>(handler: (arg: T) => Promise<void>) {
+    return (arg: T): Promise<void> => {
+      const promise = handler(arg).catch((error) => handleError(error as Error, "Network event handler failed"));
+      pending.add(promise);
+      void promise.finally(() => pending.delete(promise));
+      return promise;
+    };
+  }
 
   function generateRequestId(): string {
     return `req_${Date.now()}_${++requestCounter}`;
@@ -85,8 +100,9 @@ export function createNetworkMonitor(page: Page, options: NetworkMonitoringOptio
     if (typeof urlPattern === "string" && !url.includes(urlPattern)) {
       return false;
     }
-    if (urlPattern instanceof RegExp && !urlPattern.test(url)) {
-      return false;
+    if (urlPattern instanceof RegExp) {
+      urlPattern.lastIndex = 0; // a /g or /y pattern would otherwise skip every other match
+      if (!urlPattern.test(url)) return false;
     }
 
     // Method filter
@@ -101,7 +117,7 @@ export function createNetworkMonitor(page: Page, options: NetworkMonitoringOptio
 
     return true;
   }
-  async function handleRequest(request: Request) {
+  async function onRequest(request: Request) {
     if (!isMonitoring || !shouldCaptureRequest(request)) return;
 
     const id = generateRequestId();
@@ -118,19 +134,12 @@ export function createNetworkMonitor(page: Page, options: NetworkMonitoringOptio
       }
     }
 
-    let headers: Record<string, string> = {};
-    try {
-      headers = await request.allHeaders();
-    } catch (error) {
-      handleError(error as Error, "Failed to get request headers");
-    }
-
     const requestData: NetworkRequestData = {
       id,
       timestamp,
       url: request.url(),
       method: request.method(),
-      headers,
+      headers: {},
       postData,
       resourceType: request.resourceType(),
       timing: {
@@ -138,6 +147,8 @@ export function createNetworkMonitor(page: Page, options: NetworkMonitoringOptio
       },
     };
 
+    // Register the request before any await: a fast response event can otherwise run
+    // first, find no entry in requestMap and lose its pairing and duration.
     requestMap.set(request, requestData);
 
     const event: NetworkEvent = {
@@ -148,8 +159,14 @@ export function createNetworkMonitor(page: Page, options: NetworkMonitoringOptio
     };
 
     addEvent(event);
+
+    try {
+      requestData.headers = await request.allHeaders();
+    } catch (error) {
+      handleError(error as Error, "Failed to get request headers");
+    }
   }
-  async function handleResponse(response: Response) {
+  async function onResponse(response: Response) {
     if (!isMonitoring) return;
 
     const request = response.request();
@@ -221,7 +238,7 @@ export function createNetworkMonitor(page: Page, options: NetworkMonitoringOptio
 
     addEvent(event);
   }
-  async function handleRequestFailed(request: Request) {
+  async function onRequestFailed(request: Request) {
     if (!isMonitoring || !shouldCaptureRequest(request)) return;
 
     const timestamp = Date.now();
@@ -243,6 +260,10 @@ export function createNetworkMonitor(page: Page, options: NetworkMonitoringOptio
     addEvent(event);
   }
 
+  const handleRequest = tracked(onRequest);
+  const handleResponse = tracked(onResponse);
+  const handleRequestFailed = tracked(onRequestFailed);
+
   return {
     /**
      * Start monitoring network activity.
@@ -258,6 +279,7 @@ export function createNetworkMonitor(page: Page, options: NetworkMonitoringOptio
       requestCounter = 0;
       isMonitoring = true;
       startTime = Date.now();
+      endTime = undefined; // otherwise a restarted monitor reports a negative duration
 
       page.on("request", handleRequest);
       page.on("response", handleResponse);
@@ -279,6 +301,10 @@ export function createNetworkMonitor(page: Page, options: NetworkMonitoringOptio
       page.off("request", handleRequest);
       page.off("response", handleResponse);
       page.off("requestfailed", handleRequestFailed);
+
+      // Let handlers that were already running (awaiting headers/bodies) record their events,
+      // so a report taken right after stop() is complete.
+      await Promise.allSettled([...pending]);
     },
 
     /**

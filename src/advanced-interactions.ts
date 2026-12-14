@@ -79,8 +79,8 @@ export async function dragAndDrop(
     delay?: number;
   },
 ) {
-  const steps = options?.steps || 5;
-  const delay = options?.delay || 100;
+  const steps = Math.max(1, options?.steps ?? 5);
+  const delay = options?.delay ?? 100;
 
   // Get bounding boxes
   const sourceBox = await source.boundingBox();
@@ -165,7 +165,7 @@ export async function handleFileUpload(
 
   // Wait for upload completion if requested
   if (options?.waitForUpload) {
-    const timeout = options?.uploadTimeout || 30000;
+    const timeout = options?.uploadTimeout ?? 30000;
 
     // Common selectors for upload progress indicators
     const progressSelectors = [

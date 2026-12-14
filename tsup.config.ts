@@ -22,9 +22,14 @@ export default defineConfig({
     "src/types.ts",
     "src/error-handling.ts",
     "src/performance.ts",
+    "src/components.ts",
+    "src/locator-decorator.ts",
   ],
   format: ["esm", "cjs"],
-  dts: true,
+  // Declarations come from `tsc` (npm run build:types), which is what the
+  // "types" conditions in package.json point at. tsup's own .d.ts output was
+  // overwritten by tsc anyway, so generating it here only doubled the work.
+  dts: false,
   clean: true,
   minify: true,
   sourcemap: true,
@@ -32,5 +37,4 @@ export default defineConfig({
   splitting: false,
   target: "es2020",
   outDir: "dist",
-  onSuccess: "npm run build:types",
 });

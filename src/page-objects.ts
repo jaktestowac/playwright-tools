@@ -12,7 +12,6 @@ import {
   extractElementData,
 } from "./element-queries";
 import { retryAction } from "./retry";
-import { expectElementsToBeVisible, expectAll } from "./assertions";
 import { checkAccessibility } from "./accessibility";
 import { handleStorage } from "./storage";
 import { waitForNetworkRequest } from "./network";
@@ -64,7 +63,7 @@ export interface BulkElementOperation {
  * ```
  */
 export function createPageObject(page: Page, baseUrl: string, options: PageObjectOptions = {}) {
-  const defaultTimeout = options.defaultTimeout || 30000;
+  const defaultTimeout = options.defaultTimeout ?? 30000;
   const enablePerformanceMonitoring = options.enablePerformanceMonitoring || false;
   const enableAccessibilityChecks = options.enableAccessibilityChecks || false;
 

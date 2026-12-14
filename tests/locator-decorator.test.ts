@@ -1,4 +1,4 @@
-import { test, expect, describe, vi, beforeEach, afterEach } from "vitest";
+import { test, expect, describe, vi, beforeEach } from "vitest";
 import {
   createEnhancedLocator,
   createEnhancedLocatorFactory,
@@ -6,7 +6,6 @@ import {
   isEnhancedLocator,
   getOriginalLocator,
   EnhancedLocator,
-  LocatorDecoratorConfig,
   CustomLocatorMethod,
 } from "../src/locator-decorator";
 
@@ -159,7 +158,6 @@ describe("Locator Decorator", () => {
       });
 
       // Mock the safeClick function to capture options
-      const originalSafeClick = enhanced.safeClick;
       enhanced.safeClick = vi.fn().mockResolvedValue(true);
 
       await enhanced.safeClick({ force: true });

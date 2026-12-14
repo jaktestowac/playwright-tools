@@ -23,7 +23,22 @@ import {
 } from "./types";
 
 function escapeForHasText(value: unknown) {
-  return String(value).replace(/"/g, '\\"');
+  return String(value).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+}
+
+/**
+ * Groups a (possibly comma-separated) CSS selector so that anything appended
+ * to it applies to every alternative: `:is(a, b):has-text("x")` instead of
+ * `a, b:has-text("x")`, which only qualifies `b`.
+ */
+function anyOf(selector: string) {
+  return `:is(${selector})`;
+}
+
+/** Formats a Date as YYYY-MM-DD in local time (toISOString() would use UTC). */
+function toLocalDateString(date: Date) {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
 /**
@@ -163,7 +178,7 @@ export function createDropdown<T extends object = {}>(
       await root.click();
     }
     await page
-      .locator(`${panelSelector}:visible`)
+      .locator(`${anyOf(panelSelector)}:visible`)
       .first()
       .waitFor({ state: "visible", timeout: options.defaultTimeout ?? 30000 });
   }
@@ -181,7 +196,7 @@ export function createDropdown<T extends object = {}>(
   }
 
   async function selectByText(text: string) {
-    const sel = `${panelSelector} ${optionSelector}:has-text("${escapeForHasText(text)}")`;
+    const sel = `${anyOf(panelSelector)} ${anyOf(optionSelector)}:has-text("${escapeForHasText(text)}")`;
     const candidate = page.locator(sel);
     const count = await candidate.count();
     if (!count) throw new Error(`No option found with text: ${text}`);
@@ -211,7 +226,7 @@ export function createDropdown<T extends object = {}>(
       return close();
     },
     async isOpen() {
-      return (await page.locator(`${panelSelector}:visible`).count()) > 0;
+      return (await page.locator(`${anyOf(panelSelector)}:visible`).count()) > 0;
     },
     getOptions() {
       return optionsLocator();
@@ -279,7 +294,7 @@ export function createTableComponent<T extends object = {}>(
   }
 
   function findRowByCellText(text: string) {
-    const sel = `${rowSelector}:has-text("${escapeForHasText(text)}")`;
+    const sel = `${anyOf(rowSelector)}:has-text("${escapeForHasText(text)}")`;
     return root.locator(sel);
   }
 
@@ -340,9 +355,9 @@ export function createDatePicker<T extends object = {}>(
   }
 
   async function selectDate(date: string | Date) {
-    const d = date instanceof Date ? date.toISOString().split("T")[0] : String(date);
+    const d = date instanceof Date ? toLocalDateString(date) : String(date);
     // naive selector that finds day cell containing text
-    const sel = `${dayCellSelector}:has-text("${escapeForHasText(d)}")`;
+    const sel = `${anyOf(dayCellSelector)}:has-text("${escapeForHasText(d)}")`;
     const candidate = page.locator(sel);
     if ((await candidate.count()) === 0) {
       // try to set value directly
@@ -394,14 +409,13 @@ export function createTabs<T extends object = {}>(
 ) {
   const base = createComponent(page, root, options);
   const tabSelector = options.tabSelector || 'button[role="tab"], .tab';
-  const panelSelector = options.panelSelector || '[role="tabpanel"], .tab-panel';
 
   function tabs() {
     return root.locator(tabSelector);
   }
 
   function tabByText(text: string) {
-    return root.locator(`${tabSelector}:has-text("${escapeForHasText(text)}")`);
+    return root.locator(`${anyOf(tabSelector)}:has-text("${escapeForHasText(text)}")`);
   }
 
   async function selectTab(index: number) {
@@ -415,7 +429,8 @@ export function createTabs<T extends object = {}>(
   }
 
   function activeTab() {
-    return root.locator(`${tabSelector}[aria-selected="true"], ${tabSelector}.active`).first();
+    const tab = anyOf(tabSelector);
+    return root.locator(`${tab}[aria-selected="true"], ${tab}.active`).first();
   }
 
   const tabsComp = base.extend({
@@ -458,18 +473,21 @@ export function createPagination<T extends object = {}>(
   }
 
   async function goTo(pageNumber: number) {
-    const candidate = root.locator(`${pageSelector}:has-text("${pageNumber}")`);
+    const candidate = root.locator(`${anyOf(pageSelector)}:has-text("${pageNumber}")`);
     if ((await candidate.count()) === 0) throw new Error(`Page ${pageNumber} not found`);
     await candidate.first().click();
   }
 
   async function getCurrentPage() {
-    const t = root.locator(
-      `${pageSelector}${currentSelector ? `:has(${currentSelector})` : `.${String(currentSelector).replace(/\./g, "")}`}`,
-    );
+    // The current marker usually sits on the page element itself (`a.page.active`);
+    // markup that nests it inside the page element is still supported.
+    const pageSel = anyOf(pageSelector);
+    const currentSel = anyOf(currentSelector);
+    const t = root.locator(`${pageSel}${currentSel}, ${pageSel}:has(${currentSel})`);
     if ((await t.count()) === 0) return null;
-    const text = (await t.first().textContent()) || "";
-    const num = Number(text.trim());
+    const text = ((await t.first().textContent()) || "").trim();
+    if (!text) return null;
+    const num = Number(text);
     return Number.isFinite(num) ? num : null;
   }
 
@@ -541,7 +559,7 @@ export function createComboboxWithGrid<T extends object = {}>(
       await trigger().click();
     }
     await page
-      .locator(`${dropdownSelector}:visible`)
+      .locator(`${anyOf(dropdownSelector)}:visible`)
       .first()
       .waitFor({
         state: "visible",
@@ -554,7 +572,7 @@ export function createComboboxWithGrid<T extends object = {}>(
   }
 
   async function isOpen() {
-    return (await page.locator(`${dropdownSelector}:visible`).count()) > 0;
+    return (await page.locator(`${anyOf(dropdownSelector)}:visible`).count()) > 0;
   }
 
   async function toggle() {
@@ -594,7 +612,9 @@ export function createComboboxWithGrid<T extends object = {}>(
 
   async function selectRowByCellText(cellSelector: string, text: string) {
     const escaped = escapeForHasText(text);
-    const row = grid().locator(`${rowSelector}:has(${cellSelector}:has-text("${escaped}"))`).first();
+    const row = grid()
+      .locator(`${anyOf(rowSelector)}:has(${anyOf(cellSelector)}:has-text("${escaped}"))`)
+      .first();
     if ((await row.count()) === 0) {
       throw new Error(`No grid row found with cell text: ${text}`);
     }
@@ -660,12 +680,16 @@ export function createTextInput<T extends object = {}>(
   }
 
   async function getValue() {
-    // Prefer inputValue when available; fallback to textContent for contenteditable.
-    const el: any = input();
-    if (typeof el.inputValue === "function") {
-      return (await el.inputValue()) || "";
+    // inputValue() only works on <input>/<textarea>/<select>; contenteditable
+    // elements (matched by the default selector) fall back to textContent.
+    try {
+      return (await input().inputValue()) || "";
+    } catch (error) {
+      if (!/not an <input>|not an input/i.test(String((error as Error)?.message ?? error))) {
+        throw error;
+      }
+      return (await input().textContent()) || "";
     }
-    return (await input().textContent()) || "";
   }
 
   async function focus() {
@@ -781,7 +805,7 @@ export function createRadioGroup<T extends object = {}>(
   }
 
   async function selectByValue(value: string) {
-    const r = root.locator(`${radioSelector}[value="${escapeForHasText(value)}"]`).first();
+    const r = root.locator(`${anyOf(radioSelector)}[value="${escapeForHasText(value)}"]`).first();
     if ((await r.count()) === 0) throw new Error(`Radio not found with value: ${value}`);
     await r.click();
   }
@@ -869,13 +893,9 @@ export function createAccordion<T extends object = {}>(
       const aria = (await h.getAttribute("aria-expanded")) || "";
       if (aria) return aria === "true";
     }
-    // fallback: panel visible
-    try {
-      await panel().waitFor({ state: "visible", timeout: options.defaultTimeout ?? 30000 });
-      return true;
-    } catch {
-      return false;
-    }
+    // fallback: is the panel visible right now? Waiting here would make expand()
+    // on a collapsed accordion stall for the whole timeout before clicking.
+    return panel().isVisible();
   }
 
   async function expand() {

@@ -16,47 +16,41 @@ Modern web applications use various types of dialogs and modals for user interac
 
 ## Basic Usage
 
-```typescript
-import { 
-  handleAlert,
-  handleConfirm,
-  handlePrompt,
-  waitForModal,
-  closeModal 
-} from "playwright-tools/dialogs";
-
-// Handle browser dialogs
-await handleAlert(page, { action: 'accept' });
-await handleConfirm(page, { action: 'accept' });
-await handlePrompt(page, { action: 'accept', text: 'User input' });
-
-// Handle custom modals
-await waitForModal(page, '.modal-dialog');
-await closeModal(page, '.modal-dialog');
-```
-
-## Browser Dialog Handling
+`handleDialog` runs an action that opens a browser dialog (alert, confirm, prompt), answers the dialog, and returns what it showed.
 
 ```typescript
-// Set up automatic dialog handling
-page.on('dialog', async (dialog) => {
-  console.log(`Dialog type: ${dialog.type()}`);
-  console.log(`Dialog message: ${dialog.message()}`);
-  await dialog.accept();
+import { expect } from "@playwright/test";
+import { handleDialog } from "playwright-tools/dialogs";
+
+// Confirm: accept it and check the message
+const info = await handleDialog(
+  page,
+  () => page.getByRole("button", { name: "Delete" }).click(),
+  { accept: true, expectedMessage: /Are you sure/ },
+  expect,
+);
+// info: { type: "confirm", message: "Are you sure?", defaultValue: "" }
+
+// Prompt: answer with text ("" is a valid answer)
+await handleDialog(page, () => page.getByRole("button", { name: "Rename" }).click(), {
+  promptText: "John Doe",
 });
 
-// Handle specific dialog types
-await handleAlert(page, {
-  expectedMessage: 'Are you sure?',
-  action: 'accept'
-});
-
-await handlePrompt(page, {
-  expectedMessage: 'Enter your name:',
-  action: 'accept',
-  text: 'John Doe'
-});
+// Dismiss instead of accepting
+await handleDialog(page, () => page.getByRole("button", { name: "Leave" }).click(), { accept: false });
 ```
+
+### Options
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `accept` | `true` | Accept the dialog; `false` dismisses it |
+| `promptText` | — | Text entered into a prompt before accepting it |
+| `expectedMessage` | — | RegExp the message must match; checked with the `expect` you pass as the 4th argument |
+| `timeout` | `100` | How long to wait for the dialog after the action resolves (ms). Raise it when the dialog opens asynchronously, e.g. after a fetch or `setTimeout` |
+| `requireDialog` | `false` | Throw if no dialog appeared within `timeout`. With `false`, the call returns `null` |
+
+The dialog is always answered, even when `expectedMessage` does not match, so the page is never left blocked. The failed match is thrown from `handleDialog` itself.
 
 ## Modal Dialog Management
 

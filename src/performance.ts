@@ -186,7 +186,7 @@ export class PerformanceMonitor {
     console.log("Performance Summary:");
     console.log("===================");
 
-    for (const [name, metrics] of this.metrics) {
+    for (const name of this.metrics.keys()) {
       const summary = this.getSummary(name);
       console.log(`\n${name}:`);
       console.log(`  Count: ${summary.count}`);
@@ -259,7 +259,9 @@ export class PerformanceAlertMonitor extends PerformanceMonitor {
   /**
    * Record a metric with automatic alerting
    */
-  private recordMetricWithAlerts(name: string, metric: PerformanceMetrics): void {
+  // Overrides the base class so every measure()/measureSync() call is checked for alerts.
+  // (Previously this was a private method that nothing called, so no alerts were ever raised.)
+  protected recordMetric(name: string, metric: PerformanceMetrics): void {
     super.recordMetric(name, metric);
 
     // Check for slow operations

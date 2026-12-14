@@ -1,12 +1,10 @@
 import { test, expect, describe, vi, beforeEach, afterEach } from "vitest";
 import {
   safeNavigate,
-  fillForm,
   isElementEnabled,
   waitForVisibleWithRetry,
   extractElementData,
   waitForAnyCondition,
-  debugScreenshot,
   measureTime,
   checkAccessibility,
   handleStorage,

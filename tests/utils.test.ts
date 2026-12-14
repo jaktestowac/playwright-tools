@@ -81,7 +81,7 @@ describe("Playwright Helpers - Retry Utilities", () => {
     });
 
     test("should implement exponential backoff with max delay", async () => {
-      let attemptTimes: number[] = [];
+      const attemptTimes: number[] = [];
       const action = vi.fn().mockImplementation(() => {
         attemptTimes.push(Date.now());
         throw new Error("fail");

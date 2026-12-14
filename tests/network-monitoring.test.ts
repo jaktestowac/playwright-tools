@@ -244,7 +244,6 @@ describe("Network Monitoring", () => {
 
     test("should generate comprehensive report", async () => {
       vi.useFakeTimers();
-      const startTime = Date.now();
 
       const monitor = createNetworkMonitor(mockPage, {
         captureResponseBodies: true,

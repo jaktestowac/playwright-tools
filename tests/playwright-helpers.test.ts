@@ -1,5 +1,4 @@
 import { test, expect, describe, vi, beforeEach, afterEach } from "vitest";
-import { Page, Locator } from "@playwright/test";
 import {
   safeClick,
   safeFill,
@@ -8,7 +7,6 @@ import {
   getTextsFromElements,
   waitForPageLoad,
   takeTimestampedScreenshot,
-  expectElementsToBeVisible,
   expectAll,
   getAttributesFromElements,
   waitForTextInAnyElement,
@@ -82,8 +80,9 @@ describe("Playwright Helpers - Element Interactions", () => {
       await safeFill(mockLocator, "test text", { timeout: 3000 });
 
       expect(mockLocator.waitFor).toHaveBeenCalledWith({ state: "visible", timeout: 3000 });
-      expect(mockLocator.clear).toHaveBeenCalledTimes(1);
-      expect(mockLocator.fill).toHaveBeenCalledWith("test text");
+      expect(mockLocator.clear).toHaveBeenCalledWith({ timeout: 3000 });
+      // The timeout bounds the fill itself too, not only the visibility wait (fixed in 0.1.7)
+      expect(mockLocator.fill).toHaveBeenCalledWith("test text", { timeout: 3000 });
     });
 
     test("should handle empty string input", async () => {

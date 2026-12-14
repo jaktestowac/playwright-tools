@@ -12,7 +12,6 @@ import {
 
 describe("Playwright Helpers - Integration Tests", () => {
   let mockLocators: any[];
-  let mockPage: any;
   beforeEach(() => {
     vi.clearAllMocks();
 
@@ -51,11 +50,6 @@ describe("Playwright Helpers - Integration Tests", () => {
         getAttribute: vi.fn().mockResolvedValue("modal"),
       },
     ];
-
-    mockPage = {
-      waitForLoadState: vi.fn().mockResolvedValue(undefined),
-      screenshot: vi.fn().mockResolvedValue(undefined),
-    };
   });
 
   describe("Multi-element operations", () => {

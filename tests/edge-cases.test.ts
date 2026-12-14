@@ -28,7 +28,7 @@ describe("Playwright Helpers - Edge Cases and Error Handling", () => {
     });
 
     test("should respect maxDelay ceiling", async () => {
-      let attemptTimes: number[] = [];
+      const attemptTimes: number[] = [];
       const action = vi.fn().mockImplementation(() => {
         attemptTimes.push(Date.now());
         throw new Error("Always fails");

@@ -1,4 +1,4 @@
-import type { Page, Locator } from "@playwright/test";
+import type { Locator } from "@playwright/test";
 import { SafeInteractionOptions } from "./types";
 
 /**
@@ -35,6 +35,9 @@ import { SafeInteractionOptions } from "./types";
  */
 export async function safeClick(locator: Locator, options?: SafeInteractionOptions): Promise<boolean> {
   const { catchErrors = false, onError, timeout, ...clickOptions } = options || {};
+
+  // `timeout` also bounds the click itself, not only the visibility wait
+  if (timeout !== undefined) Object.assign(clickOptions, { timeout });
 
   try {
     await locator.waitFor({ state: "visible", timeout });
@@ -88,11 +91,14 @@ export async function safeClick(locator: Locator, options?: SafeInteractionOptio
  * ```
  */
 export async function safeFill(locator: Locator, text: string, options?: SafeInteractionOptions): Promise<boolean> {
-  const { catchErrors = false, onError, timeout, ...fillOptions } = options || {};
+  // `trial` is a click-only option; Locator.fill() does not accept it
+  const { catchErrors = false, onError, timeout, trial: _trial, ...fillOptions } = options || {};
+  // `timeout` also bounds clear() and fill(), not only the visibility wait
+  if (timeout !== undefined) Object.assign(fillOptions, { timeout });
 
   try {
     await locator.waitFor({ state: "visible", timeout });
-    await locator.clear();
+    await (timeout !== undefined ? locator.clear({ timeout }) : locator.clear());
     // Only pass fillOptions if they contain actual values
     if (Object.keys(fillOptions).length > 0) {
       await locator.fill(text, fillOptions);
@@ -178,11 +184,18 @@ export async function fillForm(
 async function getLocatorDescription(locator: Locator): Promise<string> {
   try {
     // Try to get the selector string
-    const selector = await locator.evaluate((el) => {
-      if (el.id) return `#${el.id}`;
-      if (el.className) return `.${el.className.split(" ")[0]}`;
-      return el.tagName.toLowerCase();
-    });
+    // Short timeout: this runs on the error path, often for an element that does not exist,
+    // and must not wait for the (possibly unlimited) default action timeout.
+    const selector = await locator.evaluate(
+      (el) => {
+        if (el.id) return `#${el.id}`;
+        // SVG elements have an SVGAnimatedString className, not a string
+        if (typeof el.className === "string" && el.className) return `.${el.className.split(" ")[0]}`;
+        return el.tagName.toLowerCase();
+      },
+      undefined,
+      { timeout: 1000 },
+    );
     return selector;
   } catch {
     // Fallback to a generic description

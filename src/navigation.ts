@@ -144,7 +144,7 @@ export async function waitForPageIdle(
     noTimers?: boolean;
   },
 ) {
-  const timeout = options?.timeout || 30000;
+  const timeout = options?.timeout ?? 30000;
   const networkIdle = options?.networkIdle !== false;
   const noAnimations = options?.noAnimations !== false;
   const noTimers = options?.noTimers || false;
@@ -161,15 +161,16 @@ export async function waitForPageIdle(
       page
         .waitForFunction(
           () => {
-            // Check for running CSS animations
-            const elements = document.querySelectorAll("*");
-            for (const element of elements) {
-              const computedStyle = window.getComputedStyle(element);
-              if (computedStyle.animationName !== "none" || computedStyle.transitionProperty !== "none") {
-                return false;
-              }
-            }
-            return true;
+            // Idle = no running finite CSS animation/transition or Web Animation.
+            // (The previous computed-style check treated the default `transition-property: all`
+            // as "animating", so it never succeeded.) Infinite animations such as spinners
+            // never finish, so they are ignored here; use `noTimers` to wait for loaders.
+            if (typeof document.getAnimations !== "function") return true;
+            return document.getAnimations().every((animation) => {
+              if (animation.playState !== "running") return true;
+              const iterations = animation.effect?.getTiming().iterations;
+              return iterations === Infinity;
+            });
           },
           undefined,
           { timeout },

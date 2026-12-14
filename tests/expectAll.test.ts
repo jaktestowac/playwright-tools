@@ -144,7 +144,7 @@ describe("expectAll function overloads", () => {
     });
 
     test("should handle mixed timing: sync, fast async, slow async", async () => {
-      let executionOrder: string[] = [];
+      const executionOrder: string[] = [];
 
       const syncFn = vi.fn().mockImplementation(() => {
         executionOrder.push("sync");
@@ -253,7 +253,7 @@ describe("expectAll function overloads", () => {
 
   describe("performance characteristics", () => {
     test("should execute functions truly concurrently", async () => {
-      let executionOrder: number[] = [];
+      const executionOrder: number[] = [];
 
       const fn1 = vi.fn().mockImplementation(async () => {
         executionOrder.push(1);

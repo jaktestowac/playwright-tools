@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { safeClick, safeFill, fillForm } from "./interactions";
+import { safeClick, safeFill } from "./interactions";
 import {
   SafeInteractionOptions,
   ElementDataOptions,
@@ -76,6 +76,23 @@ export interface LocatorDecoratorConfig {
     extractData?: ElementDataOptions;
     checkAccessibility?: AccessibilityOptions;
   };
+}
+
+/**
+ * Re-runs `check` until it resolves truthy, or throws once `timeout` ms have passed.
+ * `locator.evaluate` reads a value once and does not wait for it to change, so a
+ * single call cannot be used to wait for a state such as "enabled".
+ */
+async function pollUntil(check: () => Promise<unknown>, timeout: number | undefined, state: string): Promise<void> {
+  const limit = timeout ?? 30000;
+  const deadline = Date.now() + limit;
+  for (;;) {
+    if (await check()) return;
+    if (limit > 0 && Date.now() >= deadline) {
+      throw new Error(`Timed out after ${limit}ms waiting for element to be ${state}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
 }
 
 // Default configuration
@@ -241,12 +258,12 @@ export function createEnhancedLocator(locator: Locator, config: LocatorDecorator
 
     enhancedLocator.waitForEnabled = async (timeout?: number): Promise<void> => {
       await locator.waitFor({ state: "visible", timeout });
-      await locator.evaluate((el: any) => !el.disabled, undefined, { timeout });
+      await pollUntil(() => locator.evaluate((el: any) => !el.disabled, undefined, { timeout }), timeout, "enabled");
     };
 
     enhancedLocator.waitForDisabled = async (timeout?: number): Promise<void> => {
       await locator.waitFor({ state: "visible", timeout });
-      await locator.evaluate((el: any) => el.disabled, undefined, { timeout });
+      await pollUntil(() => locator.evaluate((el: any) => el.disabled, undefined, { timeout }), timeout, "disabled");
     };
   }
 

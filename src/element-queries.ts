@@ -43,7 +43,11 @@ export async function waitForElements(locators: Locator[], options?: { timeout?:
  */
 export async function elementExists(locator: Locator, options?: { timeout?: number }): Promise<boolean> {
   try {
-    await locator.waitFor({ state: "attached", timeout: options?.timeout || 5000 });
+    // timeout: 0 means "check right now" (it used to be silently replaced by 5000).
+    if (options?.timeout === 0) {
+      return (await locator.count()) > 0;
+    }
+    await locator.waitFor({ state: "attached", timeout: options?.timeout ?? 5000 });
     return true;
   } catch {
     return false;
@@ -117,7 +121,11 @@ export async function getAttributesFromElements(
  */
 export async function isElementEnabled(locator: Locator, options?: { timeout?: number }): Promise<boolean> {
   try {
-    await locator.waitFor({ state: "visible", timeout: options?.timeout || 5000 });
+    // timeout: 0 means "check right now" (it used to be silently replaced by 5000).
+    if (options?.timeout === 0) {
+      return (await locator.isVisible()) && (await locator.isEnabled());
+    }
+    await locator.waitFor({ state: "visible", timeout: options?.timeout ?? 5000 });
     return await locator.isEnabled();
   } catch {
     return false;
@@ -144,7 +152,7 @@ export async function isElementEnabled(locator: Locator, options?: { timeout?: n
  */
 export async function waitForVisibleWithRetry(locator: Locator, options?: { timeout?: number; retries?: number }) {
   // Validate and sanitize options to prevent infinite loops
-  const maxRetries = Math.max(0, Math.min(options?.retries || 3, 20)); // Cap at 20 retries
+  const maxRetries = Math.max(0, Math.min(options?.retries ?? 3, 20)); // Cap at 20 retries
   const maxTimeout = Math.max(1000, Math.min(options?.timeout || 30000, 300000)); // Cap at 5 minutes
   const retryTimeout = Math.floor(maxTimeout / (maxRetries + 1)); // Ensure we don't exceed total timeout
 

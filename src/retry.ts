@@ -52,10 +52,11 @@ export async function retryAction<T>(
     maxDelay?: number;
   },
 ): Promise<T> {
-  // Validate and sanitize options to prevent infinite loops
-  const maxRetries = Math.max(0, Math.min(options?.maxRetries || 5, 100)); // Cap at 100 to prevent excessive retries
-  const baseDelay = Math.max(0, Math.min(options?.baseDelay || 1000, 60000)); // Cap at 60 seconds
-  const maxDelay = Math.max(baseDelay, Math.min(options?.maxDelay || 10000, 300000)); // Cap at 5 minutes
+  // Validate and sanitize options to prevent infinite loops.
+  // `??` (not `||`) so that an explicit 0 is honoured: maxRetries: 0 means a single attempt.
+  const maxRetries = Math.max(0, Math.min(options?.maxRetries ?? 5, 100)); // Cap at 100 to prevent excessive retries
+  const baseDelay = Math.max(0, Math.min(options?.baseDelay ?? 1000, 60000)); // Cap at 60 seconds
+  const maxDelay = Math.max(baseDelay, Math.min(options?.maxDelay ?? 10000, 300000)); // Cap at 5 minutes
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {

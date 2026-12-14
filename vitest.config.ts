@@ -11,6 +11,7 @@ export default defineConfig({
       '**/{karma,rollup,webpack,vite,vitest,jest,ava,babel,nyc,cypress,tsup,build}.config.*',
       '**/tests/sample-test-project/**',  // Exclude Playwright test files
       '**/sample-test-project/**',
+      '**/tests/browser/**', // Real-browser tests, run with `npm run test:browser`
     ],
     environment: 'node',
     globals: true,

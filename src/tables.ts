@@ -230,6 +230,7 @@ export async function findTableCell(
     throw new Error(`Cell with text ${JSON.stringify(text)} was not found in the table.`);
   }
 
-  // For callers that explicitly want no-throw behavior.
-  return cells.nth(-1);
+  // For callers that explicitly want no-throw behavior: a locator that matches
+  // nothing, so `await cell.count()` is 0. (`nth(-1)` would be the last cell.)
+  return tableLocator.locator(":not(*)");
 }

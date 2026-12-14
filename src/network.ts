@@ -24,16 +24,30 @@ import type { Page } from "@playwright/test";
  */
 export async function waitForNetworkRequest(
   page: Page,
-  urlPattern: string,
+  urlPattern: string | RegExp,
   options?: {
     method?: string;
     timeout?: number;
     status?: number;
   },
 ) {
-  const timeout = options?.timeout || 30000;
+  const timeout = options?.timeout ?? 30000;
   const expectedMethod = options?.method?.toUpperCase();
   const expectedStatus = options?.status;
+
+  // A string matches as a substring, or as a regular expression when it is a valid one.
+  // Compiled once, outside the predicate: an invalid pattern such as "**/api" or "?q=["
+  // used to throw inside the predicate and make the whole wait reject.
+  let urlRegex: RegExp | undefined;
+  if (urlPattern instanceof RegExp) {
+    urlRegex = new RegExp(urlPattern.source, urlPattern.flags.replace(/[gy]/g, ""));
+  } else {
+    try {
+      urlRegex = new RegExp(urlPattern);
+    } catch {
+      urlRegex = undefined;
+    }
+  }
 
   return await page.waitForResponse(
     (response) => {
@@ -42,7 +56,7 @@ export async function waitForNetworkRequest(
       const status = response.status();
 
       // Check URL pattern
-      const urlMatches = url.includes(urlPattern) || new RegExp(urlPattern).test(url);
+      const urlMatches = (typeof urlPattern === "string" && url.includes(urlPattern)) || !!urlRegex?.test(url);
 
       // Check method if specified
       const methodMatches = !expectedMethod || method === expectedMethod;

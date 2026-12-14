@@ -57,60 +57,54 @@ export async function debugScreenshot(
     annotations?: string[];
   },
 ) {
-  // Add red border to highlighted elements
-  if (options?.highlightElements?.length) {
-    for (const element of options.highlightElements) {
+  const highlighted = options?.highlightElements ?? [];
+  const timestamp = new Date().toISOString();
+  const annotations = options?.annotations || [];
+  const overlayLines = [`Time: ${timestamp}`, `Test: ${name}`, ...annotations];
+
+  try {
+    // Add red border to highlighted elements, remembering their own inline styles
+    for (const element of highlighted) {
       await element.evaluate((el) => {
+        el.dataset.debugPrevBorder = el.style.border;
+        el.dataset.debugPrevBoxShadow = el.style.boxShadow;
         el.style.border = "3px solid red";
         el.style.boxShadow = "0 0 10px red";
       });
     }
-  }
 
-  // Add timestamp overlay
-  await page.addStyleTag({
-    content: `
-      .debug-overlay {
-        position: fixed;
-        top: 10px;
-        right: 10px;
-        background: rgba(0, 0, 0, 0.8);
-        color: white;
-        padding: 10px;
-        font-family: monospace;
-        z-index: 999999;
-        border-radius: 5px;
-      }
-    `,
-  });
+    // Add timestamp overlay. Text is set with textContent (no HTML injection from
+    // annotations) and `white-space: pre-line` renders the line breaks.
+    await page.evaluate((lines) => {
+      const overlay = document.createElement("div");
+      overlay.className = "debug-overlay";
+      overlay.setAttribute(
+        "style",
+        "position: fixed; top: 10px; right: 10px; background: rgba(0, 0, 0, 0.8); color: white;" +
+          "padding: 10px; font-family: monospace; z-index: 999999; border-radius: 5px; white-space: pre-line;",
+      );
+      overlay.textContent = lines.join("\n");
+      document.body.appendChild(overlay);
+    }, overlayLines);
 
-  const timestamp = new Date().toISOString();
-  const annotations = options?.annotations || [];
-  const overlayContent = [`Time: ${timestamp}`, `Test: ${name}`, ...annotations].join("\\n");
+    return await takeTimestampedScreenshot(page, name, options);
+  } finally {
+    // Clean up even if the screenshot failed, so the overlay and borders do not leak into later steps
+    await page
+      .evaluate(() => {
+        document.querySelectorAll(".debug-overlay").forEach((overlay) => overlay.remove());
+      })
+      .catch(() => {});
 
-  await page.evaluate((content) => {
-    const overlay = document.createElement("div");
-    overlay.className = "debug-overlay";
-    overlay.innerHTML = content.replace(/\n/g, "<br>");
-    document.body.appendChild(overlay);
-  }, overlayContent);
-
-  const screenshotPath = await takeTimestampedScreenshot(page, name, options);
-
-  // Clean up
-  await page.evaluate(() => {
-    const overlay = document.querySelector(".debug-overlay");
-    if (overlay) overlay.remove();
-  });
-
-  if (options?.highlightElements?.length) {
-    for (const element of options.highlightElements) {
-      await element.evaluate((el) => {
-        el.style.border = "";
-        el.style.boxShadow = "";
-      });
+    for (const element of highlighted) {
+      await element
+        .evaluate((el) => {
+          el.style.border = el.dataset.debugPrevBorder ?? "";
+          el.style.boxShadow = el.dataset.debugPrevBoxShadow ?? "";
+          delete el.dataset.debugPrevBorder;
+          delete el.dataset.debugPrevBoxShadow;
+        })
+        .catch(() => {});
     }
   }
-
-  return screenshotPath;
 }
