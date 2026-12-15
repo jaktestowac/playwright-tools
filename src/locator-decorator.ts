@@ -35,6 +35,7 @@ export interface EnhancedLocator extends Locator {
     inline?: "start" | "center" | "end" | "nearest";
     offset?: { x?: number; y?: number };
   }): Promise<void>;
+  /** Focuses this locator (or `options.element`) and presses a combo such as "Control+A". */
   pressKeys(combo: string, options?: { element?: Locator; delay?: number }): Promise<void>;
   dragTo(
     target: Locator,
@@ -52,7 +53,12 @@ export interface EnhancedLocator extends Locator {
 
   // Utility methods
   getDescription(): Promise<string>;
+  /**
+   * Waits until the element is visible and enabled (not `disabled`, not inside a disabled
+   * fieldset or `[aria-disabled="true"]`). Default timeout 30000 ms; 0 waits without limit.
+   */
   waitForEnabled(timeout?: number): Promise<void>;
+  /** Waits until the element is visible and disabled; see `waitForEnabled` for what counts. */
   waitForDisabled(timeout?: number): Promise<void>;
 
   // Custom method support
@@ -93,6 +99,42 @@ async function pollUntil(check: () => Promise<unknown>, timeout: number | undefi
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
+}
+
+/** Longest a single check may wait for the element; the overall deadline is enforced by pollUntil. */
+const STATE_CHECK_TIMEOUT = 1000;
+
+/**
+ * Waits until the element is visible and its disabled state equals `wantDisabled`.
+ * "Disabled" means a native `disabled` control (including one inside a disabled
+ * `<fieldset>`, via `:disabled`) or an element inside `[aria-disabled="true"]`.
+ * Every check is bounded by a short timeout, so a timeout always ends in pollUntil's
+ * own "waiting for element to be enabled/disabled" error.
+ */
+async function waitForDisabledState(locator: Locator, wantDisabled: boolean, timeout: number | undefined) {
+  const limit = timeout ?? 30000;
+  const deadline = Date.now() + limit;
+  await pollUntil(
+    async () => {
+      const remaining = limit > 0 ? deadline - Date.now() : STATE_CHECK_TIMEOUT;
+      const perCall = Math.max(1, Math.min(STATE_CHECK_TIMEOUT, remaining));
+      try {
+        if (!(await locator.isVisible())) return false;
+        const disabled = await locator.evaluate(
+          (el: Element) => el.matches(":disabled") || el.closest('[aria-disabled="true"]') !== null,
+          undefined,
+          { timeout: perCall },
+        );
+        return disabled === wantDisabled;
+      } catch (error) {
+        // The element went away between the two calls: keep polling until the deadline.
+        if ((error as Error)?.name === "TimeoutError") return false;
+        throw error;
+      }
+    },
+    timeout,
+    wantDisabled ? "disabled" : "enabled",
+  );
 }
 
 // Default configuration
@@ -231,7 +273,8 @@ export function createEnhancedLocator(locator: Locator, config: LocatorDecorator
       if (!page) {
         throw new Error("Cannot access page from locator for keyboard operations");
       }
-      return pressKeyCombo(page, combo, options);
+      // Keys go to this locator unless another element is given explicitly.
+      return pressKeyCombo(page, combo, { ...options, element: options?.element ?? locator });
     };
 
     enhancedLocator.dragTo = async (
@@ -257,13 +300,11 @@ export function createEnhancedLocator(locator: Locator, config: LocatorDecorator
     enhancedLocator.getDescription = getLocatorDescription;
 
     enhancedLocator.waitForEnabled = async (timeout?: number): Promise<void> => {
-      await locator.waitFor({ state: "visible", timeout });
-      await pollUntil(() => locator.evaluate((el: any) => !el.disabled, undefined, { timeout }), timeout, "enabled");
+      await waitForDisabledState(locator, false, timeout);
     };
 
     enhancedLocator.waitForDisabled = async (timeout?: number): Promise<void> => {
-      await locator.waitFor({ state: "visible", timeout });
-      await pollUntil(() => locator.evaluate((el: any) => el.disabled, undefined, { timeout }), timeout, "disabled");
+      await waitForDisabledState(locator, true, timeout);
     };
   }
 

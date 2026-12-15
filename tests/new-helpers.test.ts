@@ -82,6 +82,8 @@ describe("Playwright Helpers - New Utility Functions", () => {
         }),
       }),
     };
+    // elementExists/isElementEnabled check locator.first() (0.1.9)
+    mockLocator.first = vi.fn(() => mockLocator);
   });
 
   describe("safeNavigate", () => {

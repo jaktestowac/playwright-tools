@@ -25,3 +25,23 @@ jobs:
       - run: npm test
       - run: npx playwright install --with-deps chromium
       - run: npm run test:browser
+
+  # Oldest @playwright/test the library is tested against. 1.31 is the first
+  # release with `defineConfig`, which the browser test config uses.
+  # Old Playwright cannot install its own browsers on current runner images,
+  # so this job uses the Chrome that GitHub-hosted runners ship with.
+  min-playwright:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm install --no-save --ignore-scripts @playwright/test@1.31.2
+      - run: npm run type-check
+      - run: npm test
+      - run: npm run test:browser
+        env:
+          PW_CHANNEL: chrome

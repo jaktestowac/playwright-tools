@@ -3,7 +3,10 @@ import type { BrowserContext, Page } from "@playwright/test";
 export type SafeNavigateOptions = {
   timeout?: number;
   waitUntil?: "load" | "domcontentloaded" | "networkidle" | "commit";
-  /** If provided and `expect` is passed, validates the final URL against this regex. */
+  /**
+   * Validates the final URL against this regex. Uses `expect(url).toMatch()` when `expect` is passed,
+   * otherwise throws an `Error` on mismatch.
+   */
   expectedUrlPattern?: RegExp;
   /** Docs option: wait for this selector after navigation. */
   waitForSelector?: string;
@@ -73,9 +76,81 @@ export async function safeNavigate(page: Page, url: string, options?: SafeNaviga
     }
   }
 
-  if (options?.expectedUrlPattern && expect) {
-    expect(page.url()).toMatch(options.expectedUrlPattern);
+  if (options?.expectedUrlPattern) {
+    if (expect) {
+      expect(page.url()).toMatch(options.expectedUrlPattern);
+    } else {
+      const current = page.url();
+      if (!testRegExp(options.expectedUrlPattern, current)) {
+        throw new Error(
+          `Expected URL after navigating to ${JSON.stringify(url)} to match ${options.expectedUrlPattern}, but got ${JSON.stringify(current)}.`,
+        );
+      }
+    }
   }
+}
+
+/** Test a RegExp without being affected by (or changing) the `lastIndex` of a `g`/`y` regex. */
+function testRegExp(pattern: RegExp, value: string): boolean {
+  if (!pattern.global && !pattern.sticky) return pattern.test(value);
+  return new RegExp(pattern.source, pattern.flags.replace(/[gy]/g, "")).test(value);
+}
+
+const GLOB_CHARS = /\*/;
+const ABSOLUTE_URL = /^[a-zA-Z][a-zA-Z\d+.-]*:/;
+
+/** Convert a URL glob to a RegExp: `**` matches any characters, `*` any characters except `/`. */
+function globToRegExp(glob: string): RegExp {
+  let source = "^";
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i];
+    if (c === "*") {
+      if (glob[i + 1] === "*") {
+        while (glob[i + 1] === "*") i++;
+        source += ".*";
+      } else {
+        source += "[^/]*";
+      }
+    } else {
+      source += c.replace(/[.+?^${}()|[\]\\/]/g, "\\$&");
+    }
+  }
+  return new RegExp(source + "$");
+}
+
+/** Resolve a relative URL (or URL glob) against the origin of `currentUrl`, as `page.waitForURL` does with a base URL. */
+function resolveAgainstOrigin(expected: string, currentUrl: string): string {
+  if (ABSOLUTE_URL.test(expected) || expected.startsWith("*")) return expected;
+  let origin: string;
+  try {
+    origin = new URL(currentUrl).origin;
+  } catch {
+    return expected;
+  }
+  // about:blank, data: and file: URLs have an opaque ("null") origin, so there is nothing to resolve against.
+  if (!origin || origin === "null") return expected;
+  if (GLOB_CHARS.test(expected)) {
+    // Do not pass globs through `new URL()`, which would percent-encode `*`.
+    return origin + (expected.startsWith("/") ? "" : "/") + expected;
+  }
+  try {
+    return new URL(expected, origin).toString();
+  } catch {
+    return expected;
+  }
+}
+
+/**
+ * Check a URL against a string or RegExp the way `page.waitForURL` treats them:
+ * strings may be relative (resolved against the current page's origin) and may use `*` / `**` globs.
+ * An absolute string without glob characters must match exactly.
+ */
+function urlMatchesExpected(current: string, expected: string | RegExp): boolean {
+  if (typeof expected !== "string") return testRegExp(expected, current);
+  if (current === expected) return true;
+  const resolved = resolveAgainstOrigin(expected, current);
+  if (GLOB_CHARS.test(resolved)) return globToRegExp(resolved).test(current);
+  return current === resolved;
 }
 
 /**
@@ -208,6 +283,10 @@ export async function waitForPageIdle(
 /**
  * Assert that the current URL matches an expected value.
  * If you want to wait for navigation/redirect first, prefer `waitForUrlChange`.
+ *
+ * A string is matched the way `page.waitForURL` matches it: a relative URL is resolved against the
+ * current page's origin, and `*` / `**` act as globs. An absolute URL without globs must match exactly.
+ * With `timeout`, the check is delegated to `page.waitForURL`.
  */
 export async function assertCurrentUrl(
   page: Page,
@@ -217,16 +296,18 @@ export async function assertCurrentUrl(
   },
 ) {
   // If timeout is provided, allow Playwright to wait for URL match first.
+  // When waitForURL succeeds the URL matched by Playwright's own rules (globs, base URL), so accept it.
   if (options?.timeout) {
     await page.waitForURL(expected as any, { timeout: options.timeout });
+    return;
   }
 
   const current = page.url();
   if (typeof expected === "string") {
-    if (current !== expected) {
+    if (!urlMatchesExpected(current, expected)) {
       throw new Error(`Expected current URL to be ${JSON.stringify(expected)}, but got ${JSON.stringify(current)}.`);
     }
-  } else if (!expected.test(current)) {
+  } else if (!testRegExp(expected, current)) {
     throw new Error(`Expected current URL to match ${expected}, but got ${JSON.stringify(current)}.`);
   }
 }
@@ -356,6 +437,10 @@ export async function closeTab(page: Page) {
   await page.close();
 }
 
+/**
+ * `safeNavigate` with retries. A failed `expectedUrlPattern` check counts as a failed attempt.
+ * Pass Playwright's `expect` as the last argument to validate the URL with `expect().toMatch()`.
+ */
 export async function navigateWithRetry(
   page: Page,
   url: string,
@@ -363,6 +448,7 @@ export async function navigateWithRetry(
     maxRetries?: number;
     retryDelay?: number;
   },
+  expect?: any,
 ) {
   const maxRetries = options?.maxRetries ?? 3;
   const retryDelay = options?.retryDelay ?? 1000;
@@ -370,7 +456,7 @@ export async function navigateWithRetry(
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
-      await safeNavigate(page, url, options);
+      await safeNavigate(page, url, options, expect);
       return;
     } catch (err) {
       lastError = err;

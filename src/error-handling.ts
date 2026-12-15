@@ -44,7 +44,8 @@ export function createError(
 }
 
 /**
- * Wraps an operation with error handling and context
+ * Wraps an operation with error handling and context.
+ * The thrown `PlaywrightToolsError` carries the original error as `cause`.
  */
 export async function withErrorHandling<T>(
   operation: () => Promise<T>,
@@ -54,14 +55,22 @@ export async function withErrorHandling<T>(
   try {
     return await operation();
   } catch (error) {
-    const originalError = error as Error;
-    const enhancedError = createError(originalError.message, errorCode, {
+    const isError = error instanceof Error;
+    const message = isError ? error.message : String(error);
+    const enhancedError = createError(message, errorCode, {
       ...context,
       originalError: {
-        name: originalError.name,
-        message: originalError.message,
-        stack: originalError.stack,
+        name: isError ? error.name : typeof error,
+        message,
+        stack: isError ? error.stack : undefined,
       },
+    });
+    // Set manually: the ES2020 target has no `new Error(message, { cause })`. Non-enumerable like the native property.
+    Object.defineProperty(enhancedError, "cause", {
+      value: error,
+      writable: true,
+      configurable: true,
+      enumerable: false,
     });
     throw enhancedError;
   }
@@ -201,11 +210,12 @@ export const ERROR_RECOVERY = {
   },
 
   /**
-   * Attempts to recover from timeout errors with reduced timeout
+   * Attempts to recover from timeout errors with reduced timeout.
+   * The first attempt calls `operation()`; each retry calls `operation(reducedTimeout)`.
    * Prevents infinite loops by limiting retry attempts
    */
   async timeoutExceeded<T>(
-    operation: () => Promise<T>,
+    operation: (timeout?: number) => Promise<T>,
     originalTimeout: number,
     reducedTimeout?: number,
     maxRetries: number = 1,
@@ -214,7 +224,7 @@ export const ERROR_RECOVERY = {
 
     while (retryCount <= maxRetries) {
       try {
-        return await operation();
+        return await (retryCount === 0 ? operation() : operation(reducedTimeout));
       } catch (error) {
         if (error instanceof PlaywrightToolsError && error.code === "TIMEOUT_EXCEEDED") {
           if (reducedTimeout && reducedTimeout < originalTimeout && retryCount < maxRetries) {

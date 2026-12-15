@@ -37,6 +37,8 @@ describe("Playwright Helpers - Element Interactions", () => {
       textContent: vi.fn().mockResolvedValue("sample text"),
       getAttribute: vi.fn().mockResolvedValue("sample-attribute"),
     };
+    // elementExists/isElementEnabled check locator.first() (0.1.9)
+    mockLocator.first = vi.fn(() => mockLocator);
 
     mockPage = {
       waitForLoadState: vi.fn().mockResolvedValue(undefined),

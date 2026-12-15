@@ -8,7 +8,8 @@ import type { Locator } from "@playwright/test";
  * @param text - The text to search for (partial match)
  * @param options - Optional configuration object
  * @param options.timeout - Maximum time to wait for the text to appear (default: 30000ms)
- * @returns Promise that resolves to the locator that contains the text
+ * @returns Promise that resolves to the locator that contains the text. When a locator matches several
+ *   elements, the matching element is returned as `locator.nth(index)`.
  * @throws Error if text is not found within the timeout period
  *
  * @example
@@ -28,14 +29,26 @@ export async function waitForTextInAnyElement(
   options?: { timeout?: number },
 ): Promise<Locator> {
   // Validate and sanitize timeout to prevent infinite loops
-  const maxTimeout = Math.max(10, Math.min(options?.timeout || 30000, 300000)); // Cap at 5 minutes
+  const maxTimeout = Math.max(10, Math.min(options?.timeout ?? 30000, 300000)); // Cap at 5 minutes
   const startTime = Date.now();
   const pollInterval = 100; // Fixed polling interval
 
   while (Date.now() - startTime < maxTimeout) {
     for (const locator of locators) {
       try {
-        const content = await locator.textContent();
+        if (typeof locator.allTextContents === "function") {
+          // Non-waiting, non-strict read: returns [] when nothing matches (instead of waiting for
+          // the element) and does not throw a strict-mode error when the locator matches several elements.
+          const contents = await locator.allTextContents();
+          const index = contents.findIndex((content) => content.includes(text));
+          if (index !== -1) {
+            return contents.length > 1 && typeof locator.nth === "function" ? locator.nth(index) : locator;
+          }
+          continue;
+        }
+        // Fallback for locator-like objects without allTextContents(): bound the read by the remaining time.
+        const remaining = Math.max(1, maxTimeout - (Date.now() - startTime));
+        const content = await locator.textContent({ timeout: remaining });
         if (content && content.includes(text)) {
           return locator;
         }
@@ -57,6 +70,9 @@ export async function waitForTextInAnyElement(
  * @param options - Optional configuration object
  * @param options.timeout - Maximum time to wait for any condition (in milliseconds)
  * @returns Promise that resolves with the index of the first condition that was met
+ * @throws An `AggregateError` (a plain `Error` with an `errors` array where `AggregateError` is missing)
+ *   when the timeout passes, or as soon as every condition has rejected. `errors` holds the rejection
+ *   reasons and the message lists them.
  *
  * @example
  * ```typescript
@@ -73,38 +89,69 @@ export async function waitForAnyCondition(
   conditions: (() => Promise<void>)[],
   options?: { timeout?: number },
 ): Promise<number> {
-  const timeout = options?.timeout || 30000;
+  const timeout = options?.timeout ?? 30000;
 
-  // Convert condition promises to catch errors and continue waiting
-  const promises = conditions.map((condition, index) =>
-    condition()
-      .then(() => index)
-      .catch(() => {
-        // Return a promise that never resolves so it doesn't interfere with the race
-        // This could potentially cause a memory leak if conditions keep failing
-        return new Promise<number>(() => {
-          // Empty executor - this promise will never resolve or reject
-        });
-      }),
-  );
+  return new Promise<number>((resolve, reject) => {
+    const failures: { index: number; error: unknown }[] = [];
+    let settled = false;
 
-  // Add a timeout promise that rejects
-  const timeoutPromise = new Promise<never>((_, reject) => {
+    const fail = (message: string) => {
+      settled = true;
+      clearTimeout(timeoutId);
+      const sorted = [...failures].sort((a, b) => a.index - b.index);
+      const details = sorted.map(({ index, error }) => `[${index}] ${describeError(error)}`).join("; ");
+      reject(createAggregateError(message + (details ? `. Failed conditions: ${details}` : ""), sorted));
+    };
+
     const timeoutId = setTimeout(() => {
-      reject(new Error(`None of the conditions were met within ${timeout}ms`));
+      if (!settled) fail(`None of the conditions were met within ${timeout}ms`);
     }, timeout);
 
-    // Clean up timeout if any condition succeeds
-    Promise.race(promises)
-      .then(() => {
-        clearTimeout(timeoutId);
-      })
-      .catch(() => {
-        // Ignore errors from individual conditions
-      });
+    conditions.forEach((condition, index) => {
+      let promise: Promise<void>;
+      try {
+        promise = Promise.resolve(condition());
+      } catch (error) {
+        promise = Promise.reject(error);
+      }
+      promise.then(
+        () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timeoutId);
+          resolve(index);
+        },
+        (error: unknown) => {
+          if (settled) return;
+          failures.push({ index, error });
+          if (failures.length === conditions.length) {
+            // Every condition failed, so none can be met any more: reject now instead of waiting for the timeout.
+            fail(`None of the conditions were met within ${timeout}ms: all ${conditions.length} conditions failed`);
+          }
+        },
+      );
+    });
   });
+}
 
-  return Promise.race([...promises, timeoutPromise]);
+function describeError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * An `AggregateError` (when the runtime has it) whose `errors` are the condition failures, ordered by
+ * condition index. Each failure is also available with its index on `failures`.
+ */
+function createAggregateError(message: string, failures: { index: number; error: unknown }[]): Error {
+  const errors = failures.map((f) => f.error);
+  const AggregateErrorCtor = (globalThis as any).AggregateError as
+    | (new (errors: unknown[], message: string) => Error)
+    | undefined;
+  const error: Error & { errors?: unknown[]; failures?: { index: number; error: unknown }[] } =
+    typeof AggregateErrorCtor === "function" ? new AggregateErrorCtor(errors, message) : new Error(message);
+  if (!Array.isArray(error.errors)) error.errors = errors;
+  error.failures = failures;
+  return error;
 }
 
 /**

@@ -133,6 +133,8 @@ export async function safeFill(locator: Locator, text: string, options?: SafeInt
  * @param options.force - Whether to bypass actionability checks (default: false)
  * @param options.noWaitAfter - Whether to wait for navigation after the action (default: false)
  * @param options.trial - Whether to perform the action in trial mode (default: false)
+ * @param options.concurrent - Fill all fields at once (default: false). Fields are filled one after another
+ *   by default, because parallel fills race for focus and can trigger each other's input/blur handlers.
  * @returns Promise that resolves when all fields are filled, or rejects if catchErrors is false
  *
  * @example
@@ -153,15 +155,20 @@ export async function safeFill(locator: Locator, text: string, options?: SafeInt
  */
 export async function fillForm(
   formData: Array<{ locator: Locator; value: string }>,
-  options?: SafeInteractionOptions,
+  options?: SafeInteractionOptions & { concurrent?: boolean },
 ): Promise<boolean> {
-  const { catchErrors = false, onError, ...fillOptions } = options || {};
+  const { catchErrors = false, onError, concurrent = false, ...fillOptions } = options || {};
 
   try {
-    const promises = formData.map(({ locator, value }) =>
-      safeFill(locator, value, { ...fillOptions, catchErrors: false }),
-    );
-    await Promise.all(promises);
+    if (concurrent) {
+      await Promise.all(
+        formData.map(({ locator, value }) => safeFill(locator, value, { ...fillOptions, catchErrors: false })),
+      );
+    } else {
+      for (const { locator, value } of formData) {
+        await safeFill(locator, value, { ...fillOptions, catchErrors: false });
+      }
+    }
     return true;
   } catch (error) {
     const context = `fillForm with ${formData.length} fields`;

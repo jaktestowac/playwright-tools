@@ -50,6 +50,8 @@ describe("Playwright Helpers - Integration Tests", () => {
         getAttribute: vi.fn().mockResolvedValue("modal"),
       },
     ];
+    // elementExists checks locator.first() (0.1.9); first() resolves to the mock itself
+    for (const locator of mockLocators) locator.first = vi.fn(() => locator);
   });
 
   describe("Multi-element operations", () => {

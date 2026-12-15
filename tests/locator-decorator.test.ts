@@ -288,7 +288,8 @@ describe("Locator Decorator", () => {
 
         await enhanced.pressKeys("Control+C");
 
-        expect(pressKeyCombo).toHaveBeenCalledWith(mockPage, "Control+C", undefined);
+        // The keys go to the locator itself (it used to pass no element, so keys went to whatever had focus).
+        expect(pressKeyCombo).toHaveBeenCalledWith(mockPage, "Control+C", { element: mockLocator });
       });
 
       test("should throw error when page is not accessible", async () => {
@@ -356,19 +357,26 @@ describe("Locator Decorator", () => {
 
     describe("waitForEnabled", () => {
       test("should wait for element to be enabled", async () => {
+        // Each check is short (≤ 1000 ms) so the overall deadline, not the check, ends the wait.
+        mockLocator.isVisible = vi.fn().mockResolvedValue(true);
+        mockLocator.evaluate.mockResolvedValue(false);
+
         await enhanced.waitForEnabled(5000);
 
-        expect(mockLocator.waitFor).toHaveBeenCalledWith({ state: "visible", timeout: 5000 });
-        expect(mockLocator.evaluate).toHaveBeenCalledWith(expect.any(Function), undefined, { timeout: 5000 });
+        expect(mockLocator.isVisible).toHaveBeenCalled();
+        expect(mockLocator.evaluate).toHaveBeenCalledWith(expect.any(Function), undefined, { timeout: 1000 });
       });
     });
 
     describe("waitForDisabled", () => {
       test("should wait for element to be disabled", async () => {
+        mockLocator.isVisible = vi.fn().mockResolvedValue(true);
+        mockLocator.evaluate.mockResolvedValue(true);
+
         await enhanced.waitForDisabled(5000);
 
-        expect(mockLocator.waitFor).toHaveBeenCalledWith({ state: "visible", timeout: 5000 });
-        expect(mockLocator.evaluate).toHaveBeenCalledWith(expect.any(Function), undefined, { timeout: 5000 });
+        expect(mockLocator.isVisible).toHaveBeenCalled();
+        expect(mockLocator.evaluate).toHaveBeenCalledWith(expect.any(Function), undefined, { timeout: 1000 });
       });
     });
   });

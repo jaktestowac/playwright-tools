@@ -61,48 +61,66 @@ export async function debugScreenshot(
   const timestamp = new Date().toISOString();
   const annotations = options?.annotations || [];
   const overlayLines = [`Time: ${timestamp}`, `Test: ${name}`, ...annotations];
+  // Marks the overlay injected by this call, so cleanup never removes the page's own elements
+  const overlayId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
   try {
-    // Add red border to highlighted elements, remembering their own inline styles
+    // Add red border to highlighted elements, remembering their own inline styles.
+    // evaluateAll does not wait: a locator that matches nothing is skipped, and every
+    // element of a locator that matches several is highlighted.
     for (const element of highlighted) {
-      await element.evaluate((el) => {
-        el.dataset.debugPrevBorder = el.style.border;
-        el.dataset.debugPrevBoxShadow = el.style.boxShadow;
-        el.style.border = "3px solid red";
-        el.style.boxShadow = "0 0 10px red";
+      await element.evaluateAll((els) => {
+        for (const el of els as HTMLElement[]) {
+          if (el.dataset.debugPrevBorder !== undefined) continue; // already highlighted by another locator
+          el.dataset.debugPrevBorder = el.style.border;
+          el.dataset.debugPrevBoxShadow = el.style.boxShadow;
+          el.style.border = "3px solid red";
+          el.style.boxShadow = "0 0 10px red";
+        }
       });
     }
 
     // Add timestamp overlay. Text is set with textContent (no HTML injection from
     // annotations) and `white-space: pre-line` renders the line breaks.
-    await page.evaluate((lines) => {
-      const overlay = document.createElement("div");
-      overlay.className = "debug-overlay";
-      overlay.setAttribute(
-        "style",
-        "position: fixed; top: 10px; right: 10px; background: rgba(0, 0, 0, 0.8); color: white;" +
-          "padding: 10px; font-family: monospace; z-index: 999999; border-radius: 5px; white-space: pre-line;",
-      );
-      overlay.textContent = lines.join("\n");
-      document.body.appendChild(overlay);
-    }, overlayLines);
+    await page.evaluate(
+      ({ lines, id }) => {
+        const overlay = document.createElement("div");
+        overlay.className = "debug-overlay";
+        overlay.setAttribute("data-playwright-tools-debug-overlay", id);
+        overlay.setAttribute(
+          "style",
+          "position: fixed; top: 10px; right: 10px; background: rgba(0, 0, 0, 0.8); color: white;" +
+            "padding: 10px; font-family: monospace; z-index: 999999; border-radius: 5px; white-space: pre-line;",
+        );
+        overlay.textContent = lines.join("\n");
+        document.body.appendChild(overlay);
+      },
+      { lines: overlayLines, id: overlayId },
+    );
 
     return await takeTimestampedScreenshot(page, name, options);
   } finally {
-    // Clean up even if the screenshot failed, so the overlay and borders do not leak into later steps
+    // Clean up even if the screenshot failed, so the overlay and borders do not leak into later steps.
+    // Only the overlay injected above is removed; page elements that happen to use the
+    // `debug-overlay` class are left alone.
     await page
-      .evaluate(() => {
-        document.querySelectorAll(".debug-overlay").forEach((overlay) => overlay.remove());
-      })
+      .evaluate((id) => {
+        document.querySelectorAll("[data-playwright-tools-debug-overlay]").forEach((overlay) => {
+          if (overlay.getAttribute("data-playwright-tools-debug-overlay") === id) overlay.remove();
+        });
+      }, overlayId)
       .catch(() => {});
 
     for (const element of highlighted) {
       await element
-        .evaluate((el) => {
-          el.style.border = el.dataset.debugPrevBorder ?? "";
-          el.style.boxShadow = el.dataset.debugPrevBoxShadow ?? "";
-          delete el.dataset.debugPrevBorder;
-          delete el.dataset.debugPrevBoxShadow;
+        .evaluateAll((els) => {
+          for (const el of els as HTMLElement[]) {
+            if (el.dataset.debugPrevBorder === undefined) continue; // not highlighted, or already restored
+            el.style.border = el.dataset.debugPrevBorder;
+            el.style.boxShadow = el.dataset.debugPrevBoxShadow ?? "";
+            delete el.dataset.debugPrevBorder;
+            delete el.dataset.debugPrevBoxShadow;
+          }
         })
         .catch(() => {});
     }

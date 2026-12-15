@@ -224,6 +224,8 @@ export interface NetworkResponseData {
   statusText: string;
   headers: Record<string, string>;
   body?: string;
+  /** Response size in bytes, when known (from `content-length` or the captured body). */
+  size?: number;
   timing: {
     responseTime: number;
     duration: number;
@@ -413,6 +415,12 @@ export interface DatePickerOptions extends ComponentOptions {
   inputSelector?: string;
   calendarButtonSelector?: string;
   dayCellSelector?: string;
+  /**
+   * Selector for the opened calendar popup. Day cells are only searched inside it.
+   * Default: `[role="dialog"], [role="grid"], .calendar, .datepicker, .ui-datepicker,
+   * .flatpickr-calendar, .react-datepicker` (inside the root first, then visible ones on the page).
+   */
+  calendarSelector?: string;
 }
 
 export interface DatePicker extends ComponentBase {

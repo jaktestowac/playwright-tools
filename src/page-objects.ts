@@ -81,7 +81,7 @@ export function createPageObject(page: Page, baseUrl: string, options: PageObjec
       const operation = () =>
         safeNavigate(page, baseUrl, {
           ...navOptions,
-          timeout: navOptions?.timeout || defaultTimeout,
+          timeout: navOptions?.timeout ?? defaultTimeout,
         });
 
       return enablePerformanceMonitoring ? measureTime(operation, `navigate-${baseUrl}`) : operation();
@@ -108,7 +108,7 @@ export function createPageObject(page: Page, baseUrl: string, options: PageObjec
 
     // Enhanced Element Interactions
     async safeClick(locator: Locator, clickOptions?: { timeout?: number; retries?: number }) {
-      const operation = () => safeClick(locator, { timeout: clickOptions?.timeout || defaultTimeout });
+      const operation = () => safeClick(locator, { timeout: clickOptions?.timeout ?? defaultTimeout });
 
       if (clickOptions?.retries) {
         return retryAction(operation, { maxRetries: clickOptions.retries });
@@ -117,7 +117,7 @@ export function createPageObject(page: Page, baseUrl: string, options: PageObjec
     },
 
     async safeFill(locator: Locator, text: string, fillOptions?: { timeout?: number; retries?: number }) {
-      const operation = () => safeFill(locator, text, { timeout: fillOptions?.timeout || defaultTimeout });
+      const operation = () => safeFill(locator, text, { timeout: fillOptions?.timeout ?? defaultTimeout });
 
       if (fillOptions?.retries) {
         return retryAction(operation, { maxRetries: fillOptions.retries });
@@ -126,7 +126,7 @@ export function createPageObject(page: Page, baseUrl: string, options: PageObjec
     },
 
     async fillForm(formFields: FormField[], formOptions?: { timeout?: number; validateAfterFill?: boolean }) {
-      await fillForm(formFields, { timeout: formOptions?.timeout || defaultTimeout });
+      await fillForm(formFields, { timeout: formOptions?.timeout ?? defaultTimeout });
 
       if (formOptions?.validateAfterFill) {
         // Validate all fields were filled correctly
@@ -363,7 +363,7 @@ export function createPageObject(page: Page, baseUrl: string, options: PageObjec
     ) {
       return waitForNetworkRequest(page, urlPattern, {
         ...requestOptions,
-        timeout: requestOptions?.timeout || defaultTimeout,
+        timeout: requestOptions?.timeout ?? defaultTimeout,
       });
     },
 
@@ -379,8 +379,11 @@ export function createPageObject(page: Page, baseUrl: string, options: PageObjec
       };
 
       page.on("response", responseHandler);
-      await page.waitForTimeout(duration);
-      page.off("response", responseHandler);
+      try {
+        await page.waitForTimeout(duration);
+      } finally {
+        page.off("response", responseHandler);
+      }
 
       return requests;
     },

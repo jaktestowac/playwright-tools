@@ -1,5 +1,89 @@
 # Changelog
 
+## 0.1.9
+
+Bug-fix and packaging release. No public signature was removed or narrowed; the only signature changes add optional parameters or widen option types. Calls that now behave differently because they do what their names and docs say are listed under "Behaviour fixes you may notice".
+
+### Fixed
+
+- **Dialogs (`handleDialog`):**
+  - `expectedMessage` is checked even when the `expect` argument is omitted. A mismatch throws; the dialog is still answered.
+  - A dialog that opens just as `timeout` runs out is fully handled before the call returns, so an `accept()`/`dismiss()` failure is no longer lost.
+- **Navigation:**
+  - `safeNavigate` checks `expectedUrlPattern` even when `expect` is omitted. `navigateWithRetry` honours it too and retries on a mismatch.
+  - `assertCurrentUrl` and `handleRedirect` accept globs (`**/users/*`) and relative URLs (`/dashboard`), matched the way `page.waitForURL` matches them. With `timeout`, a successful `waitForURL` is enough. Absolute URLs without globs still need an exact match.
+- **Interactions:**
+  - `fillForm` fills fields one after another. Filling them in parallel raced for focus and could put text in the wrong field.
+  - `pressKeyCombo` releases held modifiers when a key press fails. Before, e.g. `Shift` stayed down for the rest of the test.
+  - `dragAndDrop` scrolls to the source before reading positions. Elements below the fold were dragged from stale coordinates.
+- **File upload (`handleFileUpload`):**
+  - Extension validation handles names without an extension, dots in directory names, Windows paths and upper-case extensions. `allowedTypes` is compared case-insensitively.
+  - The JSDoc example includes `validateFileTypes: true`, which validation needs.
+  - The upload wait waits for indicators to disappear only if one appeared. An unreachable fallback was removed.
+- **Element queries:**
+  - `elementExists` and `isElementEnabled` work for locators that match several elements. They returned `false` because of strict mode.
+  - `waitForVisibleWithRetry` keeps the whole wait, backoff included, within `timeout`. An explicit `0` checks once instead of using 30 s, and small timeouts are no longer raised to 1000 ms.
+  - `scrollToElement` with `behavior: 'smooth'` applies `offset` after the scroll settles. The running animation used to cancel it.
+- **Waiting:**
+  - `waitForTextInAnyElement` respects its timeout when a locator matches nothing (it could hang with `actionTimeout: 0`) and finds text in locators that match several elements.
+  - `waitForAnyCondition` honours `timeout: 0`, fails as soon as every condition has rejected, and reports the causes.
+- **Retry and errors:**
+  - `ERROR_RECOVERY.timeoutExceeded` passes `reducedTimeout` to the operation on retry. It was never used.
+  - `withErrorHandling` keeps the original error as `cause` and uses `String(error)` as the message for non-`Error` throws. The error code is unchanged.
+  - `retryAction` with `baseDelay: 0` retries without jitter or timers.
+- **Components:**
+  - `pagination.goTo(n)` matches the page number exactly. `goTo(1)` used to click 10–19 when it came first.
+  - `pagination.getCurrentPage()` recognises `aria-current="page"` by default.
+  - `dropdown` and the combobox use their own panel: the one named by the trigger's `aria-controls`/`aria-owns`, otherwise a visible panel, inside the root first. They used to take the first panel on the page, which could be hidden or belong to another widget. `dropdown.selectByText` ignores hidden options.
+  - `datePicker.selectDate` looks for the day only inside the open calendar, by `data-date`, `aria-label` or the exact day number. It used to search every `td` on the page. It still falls back to typing into the input.
+  - `modal.getTitle()`, `modal.getContent()` and `alert.getText()` return `""` at once when the element is missing instead of waiting for the test timeout. `alert.getText()` returns the root's text when the root is the alert.
+  - `modal.isOpen()` checks the current state instead of waiting up to 30 s.
+- **Locator decorator:** `waitForEnabled()` and `waitForDisabled()` use one deadline and always fail with their own message. An inner check could time out first with Playwright's error, which made them flaky under load.
+- **Page objects:** an explicit `timeout: 0` is honoured in `navigate`, `safeClick`, `safeFill`, `fillForm` and `waitForNetworkRequest`. `monitorNetworkRequests` removes its listener even when waiting throws.
+- **Network monitoring:**
+  - `getEventsByUrl` with a `/g` or `/y` RegExp returns every match.
+  - Finished requests are released. The internal request map grew for the life of the monitor and kept every `Request` alive.
+  - `exportToCsv()` escapes embedded `"` (RFC 4180).
+  - `totalDataTransferred`, `averageResponseSize`, `largestResponses` and the CSV size column are in bytes, from `content-length` or the captured body. They counted characters, were 0 unless `captureResponseBodies` was on, and counted the `[Binary data: ...]` placeholder.
+- **Screenshots (`debugScreenshot`):** a highlight locator that matches nothing is skipped instead of waiting (forever with `actionTimeout: 0`), and every match of a locator is highlighted.
+- **Accessibility (`checkAccessibility`):** `accessibleName` and `accessibleDescription` resolve `aria-labelledby`/`aria-describedby` to text instead of returning ID strings. The name also uses `<label for>`, a wrapping `<label>`, `alt`, `title` and button values.
+- **Docs:** `docs/migration-guide.md` is UTF-8. It was UTF-16, which GitHub showed as binary.
+
+### Added
+
+- `fillForm` option `concurrent` (default `false`) to fill fields in parallel, as before.
+- `handleDialog` `expectedMessage` also accepts a string (exact match).
+- `handleFileUpload` `allowedTypes` entries may omit the leading dot (`'pdf'`).
+- `navigateWithRetry(page, url, options, expect?)`: optional `expect`, passed to `safeNavigate`.
+- `retryAction` options `backoffMultiplier` (default 2) and `onRetry(attempt, error)`, as already declared in `RetryOptions`.
+- The `ERROR_RECOVERY.timeoutExceeded` operation may take the timeout as an argument.
+- `DatePickerOptions.calendarSelector`: where day cells are searched.
+- `NetworkResponseData.size`: response size in bytes, when known.
+- `LICENSE` (Apache-2.0) and the `license` field. Earlier versions were published without a license.
+- `"engines": { "node": ">=18" }`.
+- The package includes `src/`, so the declaration maps resolve and "Go to definition" opens the TypeScript source.
+- CI runs the type check, unit tests and browser tests against `@playwright/test` 1.31.2, the oldest version tested. The peer range stays `1.x`.
+
+### Behaviour fixes you may notice
+
+- `handleDialog` and `safeNavigate`/`navigateWithRetry` with `expectedMessage`/`expectedUrlPattern` and no `expect` now throw on a mismatch. The option used to be ignored.
+- `fillForm` is sequential; pass `concurrent: true` for the old behaviour.
+- `enhancedLocator.pressKeys(combo)` sends keys to that locator instead of whatever had focus. `options.element` still wins.
+- `waitForEnabled()`/`waitForDisabled()` treat `aria-disabled="true"` (on the element or an ancestor) and a disabled `<fieldset>` as disabled.
+- `isElementEnabled` on a multi-match locator returns the state of the first match instead of `false`.
+- `handleFileUpload` with `validateFileTypes: true` rejects files without an extension and accepts upper-case extensions it used to reject.
+- `waitForVisibleWithRetry` with a `timeout` under 1000 ms gives up within that time.
+- `waitForTextInAnyElement` returns `locator.nth(i)` when the text is in one element of a multi-element locator.
+- `datePicker.selectDate` no longer clicks a cell outside a recognised calendar. With a custom calendar, pass `calendarSelector`; otherwise the date is typed into the input.
+- `checkAccessibility` returns implicit roles for native elements (`<button>` → `"button"`), and `focusable` is `false` for `<a>` without `href`, disabled controls, hidden inputs and `contenteditable="false"`.
+- `methodFilter` in network monitoring is case-insensitive.
+- `debugScreenshot` removes only its own overlay, not any element with class `debug-overlay`.
+- Network report sizes are now bytes and are non-zero when bodies are not captured.
+
+## 0.1.8
+
+Same code as 0.1.7. Version 0.1.7 was never published to npm, so 0.1.8 is the first published release with the changes listed under 0.1.7.
+
 ## 0.1.7
 
 Bug-fix release. No public signature was removed or narrowed. A few calls that used to misbehave now do what their names and docs say; those are listed under "Behaviour fixes you may notice".

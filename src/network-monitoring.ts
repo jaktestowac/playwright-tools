@@ -34,7 +34,14 @@ export function createNetworkMonitor(page: Page, options: NetworkMonitoringOptio
   }
 
   const events: NetworkEvent[] = [];
+  // Requests still in flight. Entries are removed once the response or failure is recorded,
+  // so the map does not grow for the life of the monitor or keep Request objects alive.
   const requestMap = new Map<Request, NetworkRequestData>();
+  // Requests that already got their response. A `requestfailed` can still follow (the body
+  // failed to load); this lets it pair with its request without keeping the Request alive.
+  let finishedRequests = new WeakMap<Request, NetworkRequestData>();
+  // Size in bytes of each response, when known (content-length header or captured body).
+  const responseSizes = new WeakMap<NetworkResponseData, number>();
   let isMonitoring = false;
   let startTime: number;
   let endTime: number | undefined;
@@ -105,8 +112,11 @@ export function createNetworkMonitor(page: Page, options: NetworkMonitoringOptio
       if (!urlPattern.test(url)) return false;
     }
 
-    // Method filter
-    if (defaultOptions.methodFilter.length > 0 && !defaultOptions.methodFilter.includes(method)) {
+    // Method filter (case-insensitive: ["get"] matches GET requests)
+    if (
+      defaultOptions.methodFilter.length > 0 &&
+      !defaultOptions.methodFilter.some((m) => String(m).toUpperCase() === method.toUpperCase())
+    ) {
       return false;
     }
 
@@ -173,21 +183,41 @@ export function createNetworkMonitor(page: Page, options: NetworkMonitoringOptio
     if (!shouldCaptureRequest(request)) return;
 
     const timestamp = Date.now();
-    const requestData = requestMap.get(request);
+    // Looked up before any await: the request handler registers the request synchronously,
+    // so the pair is found even when the response event fires right after the request.
+    const requestData = requestMap.get(request) ?? finishedRequests.get(request);
 
     if (requestData) {
       requestData.timing.endTime = timestamp;
       requestData.timing.duration = timestamp - requestData.timing.startTime;
+      requestMap.delete(request);
+      finishedRequests.set(request, requestData);
     }
+
+    let headers: Record<string, string> = {};
+    try {
+      headers = await response.allHeaders();
+    } catch (error) {
+      handleError(error as Error, "Failed to get response headers");
+    }
+    // Header names from allHeaders() are lower-case; look up case-insensitively anyway
+    const header = (name: string) => Object.entries(headers).find(([key]) => key.toLowerCase() === name)?.[1];
+
+    // Prefer the content-length header: it is known without reading the body.
+    let size: number | undefined;
+    const contentLength = header("content-length");
+    if (contentLength !== undefined && /^\s*\d+\s*$/.test(contentLength)) {
+      size = Number(contentLength);
+    }
+
     let body: string | undefined;
     if (defaultOptions.captureResponseBodies) {
       try {
         const responseBody = await response.body();
+        size ??= responseBody.length; // Buffer length: bytes, not characters
         if (responseBody.length <= defaultOptions.maxBodySize) {
           // Check if content is text-based to avoid corrupting binary data
-          const headers = await response.allHeaders();
-          // Make content-type lookup case-insensitive
-          const contentType = Object.entries(headers).find(([key]) => key.toLowerCase() === "content-type")?.[1] || "";
+          const contentType = header("content-type") || "";
 
           const isTextContent =
             contentType.includes("text/") ||
@@ -207,13 +237,6 @@ export function createNetworkMonitor(page: Page, options: NetworkMonitoringOptio
       }
     }
 
-    let headers: Record<string, string> = {};
-    try {
-      headers = await response.allHeaders();
-    } catch (error) {
-      handleError(error as Error, "Failed to get response headers");
-    }
-
     const responseData: NetworkResponseData = {
       id: requestData?.id || generateRequestId(),
       timestamp,
@@ -227,6 +250,10 @@ export function createNetworkMonitor(page: Page, options: NetworkMonitoringOptio
         duration: requestData?.timing.duration || 0,
       },
     };
+    if (size !== undefined) {
+      responseData.size = size;
+      responseSizes.set(responseData, size);
+    }
 
     const event: NetworkEvent = {
       id: responseData.id,
@@ -242,12 +269,14 @@ export function createNetworkMonitor(page: Page, options: NetworkMonitoringOptio
     if (!isMonitoring || !shouldCaptureRequest(request)) return;
 
     const timestamp = Date.now();
-    const requestData = requestMap.get(request);
+    const requestData = requestMap.get(request) ?? finishedRequests.get(request);
 
     if (requestData) {
       requestData.timing.endTime = timestamp;
       requestData.timing.duration = timestamp - requestData.timing.startTime;
     }
+    requestMap.delete(request);
+    finishedRequests.delete(request);
 
     const event: NetworkEvent = {
       id: requestData?.id || generateRequestId(),
@@ -276,6 +305,7 @@ export function createNetworkMonitor(page: Page, options: NetworkMonitoringOptio
 
       events.length = 0;
       requestMap.clear();
+      finishedRequests = new WeakMap();
       requestCounter = 0;
       isMonitoring = true;
       startTime = Date.now();
@@ -332,12 +362,12 @@ export function createNetworkMonitor(page: Page, options: NetworkMonitoringOptio
      * Get events for a specific URL pattern.
      */
     getEventsByUrl(urlPattern: string | RegExp): NetworkEvent[] {
+      // Drop g/y: a stateful pattern would carry lastIndex between URLs and skip every other match
+      const regex =
+        urlPattern instanceof RegExp ? new RegExp(urlPattern.source, urlPattern.flags.replace(/[gy]/g, "")) : null;
       return events.filter((event) => {
         const url = event.request?.url || event.response?.url || "";
-        if (typeof urlPattern === "string") {
-          return url.includes(urlPattern);
-        }
-        return urlPattern.test(url);
+        return regex ? regex.test(url) : url.includes(urlPattern as string);
       });
     },
 
@@ -347,6 +377,7 @@ export function createNetworkMonitor(page: Page, options: NetworkMonitoringOptio
     clear(): void {
       events.length = 0;
       requestMap.clear();
+      finishedRequests = new WeakMap();
       requestCounter = 0;
     },
 
@@ -387,11 +418,10 @@ export function createNetworkMonitor(page: Page, options: NetworkMonitoringOptio
             )
           : null;
 
-      // Calculate data transferred
-      const totalDataTransferred = responses.reduce((total, event) => {
-        const responseSize = event.response?.body?.length || 0;
-        return total + responseSize;
-      }, 0);
+      // Calculate data transferred, in bytes. Responses of unknown size (no content-length
+      // header and body not captured) count as 0 here and are left out of the average.
+      const sizeOf = (event: NetworkEvent) => (event.response ? responseSizes.get(event.response) : undefined);
+      const totalDataTransferred = responses.reduce((total, event) => total + (sizeOf(event) ?? 0), 0);
 
       // Identify slow requests
       const slowRequests = responses.filter(
@@ -405,7 +435,7 @@ export function createNetworkMonitor(page: Page, options: NetworkMonitoringOptio
 
       responses.forEach((event) => {
         const url = event.response?.url || "";
-        const size = event.response?.body?.length || 0;
+        const size = sizeOf(event) ?? 0;
         const time = event.response?.timing.duration || 0;
 
         urlCounts.set(url, (urlCounts.get(url) || 0) + 1);
@@ -445,9 +475,11 @@ export function createNetworkMonitor(page: Page, options: NetworkMonitoringOptio
       const averageRequestSize =
         requestSizes.length > 0 ? requestSizes.reduce((sum, size) => sum + size, 0) / requestSizes.length : 0;
 
-      const responseSizes = responses.map((e) => e.response?.body?.length || 0).filter((size) => size > 0);
+      const knownResponseSizes = responses.map(sizeOf).filter((size): size is number => size !== undefined);
       const averageResponseSize =
-        responseSizes.length > 0 ? responseSizes.reduce((sum, size) => sum + size, 0) / responseSizes.length : 0;
+        knownResponseSizes.length > 0
+          ? knownResponseSizes.reduce((sum, size) => sum + size, 0) / knownResponseSizes.length
+          : 0;
 
       return {
         summary: {
@@ -510,10 +542,11 @@ export function createNetworkMonitor(page: Page, options: NetworkMonitoringOptio
           event.response?.status || "",
           event.response?.timing.duration || event.request?.timing.duration || "",
           event.request?.postData?.length || "",
-          event.response?.body?.length || "",
+          (event.response && responseSizes.get(event.response)) ?? "",
           event.error || "",
         ];
-        csvRows.push(row.map((field) => `"${field}"`).join(","));
+        // RFC 4180: quote every field and double any quote inside it
+        csvRows.push(row.map((field) => `"${String(field).replace(/"/g, '""')}"`).join(","));
       });
 
       return csvRows.join("\n");

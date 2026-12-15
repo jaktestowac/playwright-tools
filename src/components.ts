@@ -35,6 +35,67 @@ function anyOf(selector: string) {
   return `:is(${selector})`;
 }
 
+/**
+ * Text of the first match, or "" when nothing matches. `textContent()` on a missing
+ * element waits for it (without limit when actionTimeout is 0), so check count() first.
+ */
+async function textOrEmpty(el: Locator) {
+  if ((await el.count()) === 0) return "";
+  return (await el.textContent()) || "";
+}
+
+/** Reads the first id from the trigger's aria-controls / aria-owns, if the trigger exists. */
+async function controlledId(trigger: Locator) {
+  if ((await trigger.count()) === 0) return null;
+  const raw = (await trigger.getAttribute("aria-controls")) || (await trigger.getAttribute("aria-owns"));
+  return raw?.trim().split(/\s+/)[0] || null;
+}
+
+function idSelector(id: string) {
+  return `[id="${escapeForHasText(id)}"]`;
+}
+
+/**
+ * Finds the popup panel (dropdown menu, combobox listbox) that belongs to one widget,
+ * instead of the first panel anywhere on the page. In order of preference:
+ * 1. the element named by the trigger's aria-controls / aria-owns;
+ * 2. a visible panel inside the widget root, when the root contains panels;
+ * 3. a visible panel anywhere on the page (portalled popups).
+ * The strategy found by the last `resolve()` is reused by the synchronous getters.
+ */
+function createPanelResolver(page: Page, root: Locator, trigger: () => Locator, panelSelector: string) {
+  const visibleSel = `${anyOf(panelSelector)}:visible`;
+  type Resolved = { panel: Locator; visible: Locator };
+  let last: Resolved | null = null;
+
+  function visibleOnPage(): Resolved {
+    const p = page.locator(visibleSel).first();
+    return { panel: p, visible: p };
+  }
+
+  async function resolve(): Promise<Resolved> {
+    const id = await controlledId(trigger());
+    if (id && (await page.locator(idSelector(id)).count()) > 0) {
+      last = {
+        panel: page.locator(idSelector(id)).first(),
+        visible: page.locator(`${idSelector(id)}:visible`).first(),
+      };
+    } else if ((await root.locator(anyOf(panelSelector)).count()) > 0) {
+      const p = root.locator(visibleSel).first();
+      last = { panel: p, visible: p };
+    } else {
+      last = visibleOnPage();
+    }
+    return last;
+  }
+
+  function current(): Resolved {
+    return last ?? visibleOnPage();
+  }
+
+  return { resolve, current };
+}
+
 /** Formats a Date as YYYY-MM-DD in local time (toISOString() would use UTC). */
 function toLocalDateString(date: Date) {
   const pad = (n: number) => String(n).padStart(2, "0");
@@ -99,17 +160,16 @@ export function createModal<T extends object = {}>(
   const closeSelector = options.closeSelector || 'button[aria-label="close"], .close';
 
   async function isOpen() {
-    return base.isVisible();
+    // Checks the current state; base.isVisible() would wait up to the default timeout.
+    return root.isVisible();
   }
 
   async function getTitle() {
-    const el = root.locator(titleSelector).first();
-    return (await el.textContent()) || "";
+    return textOrEmpty(root.locator(titleSelector).first());
   }
 
   async function getContent() {
-    const el = root.locator(contentSelector).first();
-    return (await el.textContent()) || "";
+    return textOrEmpty(root.locator(contentSelector).first());
   }
 
   async function confirm() {
@@ -170,42 +230,44 @@ export function createDropdown<T extends object = {}>(
   const panelSelector = options.panelSelector || '.dropdown-panel, [role="menu"], .menu';
   const optionSelector = options.optionSelector || 'li, .option, [role="option"]';
 
+  const trigger = () => root.locator(triggerSelector).first();
+  const panels = createPanelResolver(page, root, trigger, panelSelector);
+
   async function open() {
-    const trigger = root.locator(triggerSelector);
-    if ((await trigger.count()) > 0) {
-      await trigger.first().click();
+    const t = trigger();
+    if ((await t.count()) > 0) {
+      await t.click();
     } else {
       await root.click();
     }
-    await page
-      .locator(`${anyOf(panelSelector)}:visible`)
-      .first()
-      .waitFor({ state: "visible", timeout: options.defaultTimeout ?? 30000 });
+    const { visible } = await panels.resolve();
+    await visible.waitFor({ state: "visible", timeout: options.defaultTimeout ?? 30000 });
   }
 
   async function close() {
     await page.keyboard.press("Escape");
   }
 
-  function panel() {
-    return page.locator(panelSelector).first();
+  async function isOpen() {
+    const { visible } = await panels.resolve();
+    return (await visible.count()) > 0;
   }
 
   function optionsLocator() {
-    return panel().locator(optionSelector);
+    return panels.current().panel.locator(optionSelector);
   }
 
   async function selectByText(text: string) {
-    const sel = `${anyOf(panelSelector)} ${anyOf(optionSelector)}:has-text("${escapeForHasText(text)}")`;
-    const candidate = page.locator(sel);
+    const { panel } = await panels.resolve();
+    const candidate = panel.locator(`${anyOf(optionSelector)}:visible:has-text("${escapeForHasText(text)}")`);
     const count = await candidate.count();
     if (!count) throw new Error(`No option found with text: ${text}`);
     await candidate.first().click();
   }
 
   async function selectByIndex(index: number) {
-    const opts = optionsLocator();
-    await opts.nth(index).click();
+    const { panel } = await panels.resolve();
+    await panel.locator(optionSelector).nth(index).click();
   }
 
   async function search(query: string) {
@@ -226,7 +288,7 @@ export function createDropdown<T extends object = {}>(
       return close();
     },
     async isOpen() {
-      return (await page.locator(`${anyOf(panelSelector)}:visible`).count()) > 0;
+      return isOpen();
     },
     getOptions() {
       return optionsLocator();
@@ -340,6 +402,12 @@ export function createDatePicker<T extends object = {}>(
   const inputSelector = options.inputSelector || 'input[type="date"], input.date-input';
   const calendarButtonSelector = options.calendarButtonSelector || 'button[aria-haspopup="dialog"], .calendar-button';
   const dayCellSelector = options.dayCellSelector || "td, .day";
+  const calendarSelector =
+    options.calendarSelector ||
+    '[role="dialog"], [role="grid"], .calendar, .datepicker, .ui-datepicker, .flatpickr-calendar, .react-datepicker';
+  // Day cells that belong to the previous/next month or cannot be picked.
+  const outsideDayFilter =
+    ':not(.outside):not(.other-month):not(.prev-month):not(.next-month):not(.old):not(.new):not([aria-disabled="true"])';
 
   function input() {
     return root.locator(inputSelector).first();
@@ -354,16 +422,69 @@ export function createDatePicker<T extends object = {}>(
     }
   }
 
+  /**
+   * The visible calendar that belongs to this picker, or null when none is open.
+   * `owned` is false when it was only found page-wide (a portalled popup), which is a guess.
+   */
+  async function calendar(): Promise<{ cal: Locator; owned: boolean } | null> {
+    const visibleSel = `${anyOf(calendarSelector)}:visible`;
+    const inRoot = root.locator(visibleSel);
+    if ((await inRoot.count()) > 0) return { cal: inRoot.first(), owned: true };
+    const id = (await controlledId(root.locator(calendarButtonSelector).first())) ?? (await controlledId(input()));
+    if (id) {
+      const controlled = page.locator(`${idSelector(id)}:visible`);
+      if ((await controlled.count()) > 0) return { cal: controlled.first(), owned: true };
+    }
+    // Popups are usually appended to the end of <body>, after any data grid on the page.
+    const onPage = page.locator(visibleSel);
+    if ((await onPage.count()) > 0) return { cal: onPage.last(), owned: false };
+    return null;
+  }
+
+  /** True when the calendar's text names the target month and year (English or the default locale). */
+  async function showsMonth(cal: Locator, year: number, month: number) {
+    const text = ((await cal.textContent()) || "").toLowerCase();
+    if (!text.includes(String(year))) return false;
+    const day = new Date(year, month - 1, 1);
+    const names = new Set<string>();
+    for (const locale of ["en-US", undefined]) {
+      for (const style of ["long", "short"] as const) {
+        names.add(day.toLocaleString(locale, { month: style }).toLowerCase());
+      }
+    }
+    return Array.from(names).some((name) => name && text.includes(name));
+  }
+
+  async function findDayCell(cal: Locator, owned: boolean, d: string): Promise<Locator | null> {
+    const v = escapeForHasText(d);
+    // 1. A full-date match: data-date, aria-label containing the date, or (only in a calendar
+    //    known to belong to this picker) the date as cell text, which a data table could also hold.
+    const selectors = [`[data-date="${v}"]:visible`, `[aria-label*="${v}"]:visible`];
+    if (owned) selectors.push(`${anyOf(dayCellSelector)}:visible:has-text("${v}")`);
+    for (const sel of selectors) {
+      const hit = cal.locator(sel);
+      if ((await hit.count()) > 0) return hit.first();
+    }
+    // 2. The day number, but only when the calendar shows the requested month,
+    //    so day 15 of another month is never clicked.
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d);
+    if (!m || !(await showsMonth(cal, Number(m[1]), Number(m[2])))) return null;
+    const dayText = String(Number(m[3]));
+    const cells = cal.locator(`${anyOf(dayCellSelector)}${outsideDayFilter}:visible`);
+    const texts = (await cells.allTextContents()).map((t) => t.trim());
+    const index = texts.indexOf(dayText);
+    return index === -1 ? null : cells.nth(index);
+  }
+
   async function selectDate(date: string | Date) {
     const d = date instanceof Date ? toLocalDateString(date) : String(date);
-    // naive selector that finds day cell containing text
-    const sel = `${anyOf(dayCellSelector)}:has-text("${escapeForHasText(d)}")`;
-    const candidate = page.locator(sel);
-    if ((await candidate.count()) === 0) {
-      // try to set value directly
-      await input().fill(d);
+    const found = await calendar();
+    const cell = found ? await findDayCell(found.cal, found.owned, d) : null;
+    if (cell) {
+      await cell.click();
     } else {
-      await candidate.first().click();
+      // No open calendar or no matching day: set the value directly.
+      await input().fill(d);
     }
   }
 
@@ -462,7 +583,7 @@ export function createPagination<T extends object = {}>(
   const nextSelector = options.nextSelector || '.next, [aria-label="next"]';
   const prevSelector = options.prevSelector || '.prev, [aria-label="previous"]';
   const pageSelector = options.pageSelector || "a.page, button.page";
-  const currentSelector = options.currentSelector || '.active, [aria-current="true"]';
+  const currentSelector = options.currentSelector || '.active, [aria-current="page"], [aria-current="true"]';
 
   async function next() {
     await root.locator(nextSelector).first().click();
@@ -473,9 +594,18 @@ export function createPagination<T extends object = {}>(
   }
 
   async function goTo(pageNumber: number) {
-    const candidate = root.locator(`${anyOf(pageSelector)}:has-text("${pageNumber}")`);
-    if ((await candidate.count()) === 0) throw new Error(`Page ${pageNumber} not found`);
-    await candidate.first().click();
+    // Match the number exactly: a substring match would let 1 pick 10-19.
+    // Exact text first, then the number as a whole token (e.g. "Page 1" with screen-reader text).
+    const items = root.locator(pageSelector);
+    const texts = (await items.allTextContents()).map((t) => t.replace(/\s+/g, " ").trim());
+    const wanted = String(pageNumber);
+    let index = texts.indexOf(wanted);
+    if (index === -1) {
+      const token = new RegExp(`(^|[^0-9])${wanted.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^0-9]|$)`);
+      index = texts.findIndex((t) => token.test(t));
+    }
+    if (index === -1) throw new Error(`Page ${pageNumber} not found`);
+    await items.nth(index).click();
   }
 
   async function getCurrentPage() {
@@ -539,12 +669,25 @@ export function createComboboxWithGrid<T extends object = {}>(
     return root.locator(triggerSelector).first();
   }
 
-  function panel() {
-    return page.locator(dropdownSelector).first();
+  const panels = createPanelResolver(page, root, trigger, dropdownSelector);
+  // Set when the controlled element (aria-controls) is itself the grid.
+  let panelIsGrid = false;
+
+  async function resolvePanel() {
+    const resolved = await panels.resolve();
+    panelIsGrid = (await resolved.panel.count()) > 0 && (await isGridItself(resolved.panel));
+    return resolved;
+  }
+
+  async function isGridItself(panel: Locator) {
+    const id = await panel.getAttribute("id");
+    if (!id) return false;
+    return (await page.locator(`${idSelector(id)}${anyOf(gridSelector)}`).count()) > 0;
   }
 
   function grid() {
-    return panel().locator(gridSelector).first();
+    const { panel } = panels.current();
+    return panelIsGrid ? panel : panel.locator(gridSelector).first();
   }
 
   async function open() {
@@ -558,13 +701,11 @@ export function createComboboxWithGrid<T extends object = {}>(
     } else {
       await trigger().click();
     }
-    await page
-      .locator(`${anyOf(dropdownSelector)}:visible`)
-      .first()
-      .waitFor({
-        state: "visible",
-        timeout: options.defaultTimeout ?? 30000,
-      });
+    const { visible } = await resolvePanel();
+    await visible.waitFor({
+      state: "visible",
+      timeout: options.defaultTimeout ?? 30000,
+    });
   }
 
   async function close() {
@@ -572,7 +713,8 @@ export function createComboboxWithGrid<T extends object = {}>(
   }
 
   async function isOpen() {
-    return (await page.locator(`${anyOf(dropdownSelector)}:visible`).count()) > 0;
+    const { visible } = await resolvePanel();
+    return (await visible.count()) > 0;
   }
 
   async function toggle() {
@@ -607,10 +749,12 @@ export function createComboboxWithGrid<T extends object = {}>(
   }
 
   async function selectRow(index: number) {
+    await resolvePanel();
     await getRow(index).click();
   }
 
   async function selectRowByCellText(cellSelector: string, text: string) {
+    await resolvePanel();
     const escaped = escapeForHasText(text);
     const row = grid()
       .locator(`${anyOf(rowSelector)}:has(${anyOf(cellSelector)}:has-text("${escaped}"))`)
@@ -844,6 +988,8 @@ export function createAlert<T extends object = {}>(
 
   async function getText() {
     const el = root.locator(messageSelector).first();
+    // When nothing inside matches, the root is usually the alert itself (`<div role="alert">`).
+    if ((await el.count()) === 0) return textOrEmpty(root);
     return (await el.textContent()) || "";
   }
 

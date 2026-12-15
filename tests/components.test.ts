@@ -92,7 +92,13 @@ describe("Component factories", () => {
   test("createDropdown open waits for panel and selectByText clicks option", async () => {
     const triggerLoc = createMockLocator("trigger");
     triggerLoc.count.mockResolvedValue(1);
-    mockRoot.locator.mockReturnValue(triggerLoc);
+    // The panel is portalled: the root holds only the trigger.
+    mockRoot.locator.mockImplementation((sel: string) => {
+      if (sel === "button") return triggerLoc;
+      const none = createMockLocator(`root.locator(${sel})`);
+      none.count.mockResolvedValue(0);
+      return none;
+    });
 
     const visiblePanel = createMockLocator("panel-visible");
     mockPage.locator.mockImplementation((sel: string) => {
@@ -109,12 +115,12 @@ describe("Component factories", () => {
     await dd.open();
     expect(visiblePanel.waitFor).toHaveBeenCalled();
 
+    // Options are looked up inside the resolved (visible) panel.
     const candidate = createMockLocator("candidate");
     candidate.count.mockResolvedValue(1);
-    mockPage.locator.mockImplementation((sel: string) => {
+    visiblePanel.locator.mockImplementation((sel: string) => {
       if (sel.includes(":has-text")) return candidate;
-      if (sel.includes(":visible")) return visiblePanel;
-      return createMockLocator(`page.locator(${sel})`);
+      return createMockLocator(`panel.locator(${sel})`);
     });
 
     await dd.selectByText("Sign out");
@@ -125,7 +131,10 @@ describe("Component factories", () => {
     const trigger = createMockLocator("combo-trigger");
     mockRoot.locator.mockImplementation((sel: string) => {
       if (sel.includes("combobox")) return trigger;
-      return createMockLocator(`root.locator(${sel})`);
+      // The dropdown is portalled: nothing else inside the root.
+      const none = createMockLocator(`root.locator(${sel})`);
+      none.count.mockResolvedValue(0);
+      return none;
     });
 
     const visibleDropdown = createMockLocator("dropdown-visible");

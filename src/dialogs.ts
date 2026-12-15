@@ -9,11 +9,13 @@ import type { Dialog, Page } from "@playwright/test";
  * @param options - Optional configuration object
  * @param options.accept - Whether to accept the dialog (default: true)
  * @param options.promptText - Text to enter in prompt dialogs (an empty string is a valid answer)
- * @param options.expectedMessage - Pattern to match dialog message
+ * @param options.expectedMessage - Expected dialog message: a RegExp to match, or a string for an exact match.
+ *   Checked whether or not `expect` is passed; a mismatch makes the call throw (the dialog is still answered).
  * @param options.timeout - How long to wait for the dialog after `action` resolves, in ms (default: 100).
  *   Raise it when the dialog opens asynchronously, e.g. after a fetch or a `setTimeout`.
  * @param options.requireDialog - Throw if no dialog appeared within `timeout` (default: false, returns null)
- * @param expect - The Playwright expect function (optional, for message validation)
+ * @param expect - The Playwright expect function (optional). When given, `expectedMessage` is checked with it,
+ *   so a mismatch is reported as an expect failure; without it, a plain Error is thrown.
  * @returns Promise that resolves to dialog information, or null if no dialog appeared
  *
  * @example
@@ -35,7 +37,7 @@ export async function handleDialog(
   options?: {
     accept?: boolean;
     promptText?: string;
-    expectedMessage?: RegExp;
+    expectedMessage?: string | RegExp;
     timeout?: number;
     requireDialog?: boolean;
   },
@@ -78,14 +80,20 @@ export async function handleDialog(
 
   page.on("dialog", dialogHandler);
 
+  // A function, so TypeScript does not narrow `dialogInfo` to `null` across the awaits below.
+  const sawDialog = () => dialogInfo !== null;
+
   try {
     await action();
-    if (!dialogInfo) {
+    if (!sawDialog()) {
       // Wait for a dialog that opens shortly after the action, but return as soon as it is handled.
       let timer: ReturnType<typeof setTimeout> | undefined;
       await Promise.race([handled, new Promise<void>((resolve) => (timer = setTimeout(resolve, timeout)))]);
       clearTimeout(timer);
-    } else {
+    }
+    // A dialog that appeared (even just as the timeout fired) is always answered before returning,
+    // so an accept()/dismiss() failure is not lost.
+    if (sawDialog()) {
       await handled;
     }
   } finally {
@@ -101,9 +109,24 @@ export async function handleDialog(
   }
 
   const info = dialogInfo as { type: string; message: string; defaultValue?: string } | null;
-  if (info && options?.expectedMessage && expect) {
-    expect(info.message).toMatch(options.expectedMessage);
+  const expected = options?.expectedMessage;
+  if (info && expected !== undefined) {
+    if (expect) {
+      if (typeof expected === "string") {
+        expect(info.message).toBe(expected);
+      } else {
+        expect(info.message).toMatch(expected);
+      }
+    } else if (!messageMatches(info.message, expected)) {
+      throw new Error(`Dialog message ${JSON.stringify(info.message)} does not match expected ${String(expected)}`);
+    }
   }
 
   return info;
+}
+
+function messageMatches(message: string, expected: string | RegExp): boolean {
+  if (typeof expected === "string") return message === expected;
+  // A /g or /y RegExp keeps state between test() calls; test a stateless copy instead of the caller's object.
+  return new RegExp(expected.source, expected.flags.replace(/[gy]/g, "")).test(message);
 }

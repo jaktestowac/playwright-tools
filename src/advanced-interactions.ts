@@ -36,19 +36,44 @@ export async function pressKeyCombo(
   const modifiers = keyParts.slice(0, -1);
   const mainKey = keyParts[keyParts.length - 1];
 
-  // Press modifier keys
-  for (const modifier of modifiers) {
-    await page.keyboard.down(modifier);
-    if (options?.delay) await page.waitForTimeout(options.delay);
-  }
+  // Modifiers that are currently down; they are released even if a later step throws,
+  // so a failed combo does not leave e.g. Control held for the rest of the test.
+  const held: string[] = [];
+  let failed = false;
+  let failure: unknown;
 
-  // Press main key
-  await page.keyboard.press(mainKey);
+  try {
+    // Press modifier keys
+    for (const modifier of modifiers) {
+      await page.keyboard.down(modifier);
+      held.push(modifier);
+      if (options?.delay) await page.waitForTimeout(options.delay);
+    }
+
+    // Press main key
+    await page.keyboard.press(mainKey);
+  } catch (error) {
+    failed = true;
+    failure = error;
+  }
 
   // Release modifier keys in reverse order
-  for (const modifier of modifiers.reverse()) {
-    await page.keyboard.up(modifier);
+  let releaseFailure: unknown;
+  let releaseFailed = false;
+  for (const modifier of held.reverse()) {
+    try {
+      await page.keyboard.up(modifier);
+    } catch (error) {
+      if (!releaseFailed) {
+        releaseFailed = true;
+        releaseFailure = error;
+      }
+    }
   }
+
+  // The original error wins over a release error.
+  if (failed) throw failure;
+  if (releaseFailed) throw releaseFailure;
 }
 
 /**
@@ -82,7 +107,10 @@ export async function dragAndDrop(
   const steps = Math.max(1, options?.steps ?? 5);
   const delay = options?.delay ?? 100;
 
-  // Get bounding boxes
+  // Hover first: it scrolls the source into view, which moves both elements.
+  // Bounding boxes read before the scroll would point at stale coordinates.
+  await source.hover();
+
   const sourceBox = await source.boundingBox();
   const targetBox = await target.boundingBox();
 
@@ -96,7 +124,6 @@ export async function dragAndDrop(
   const targetCenterY = targetBox.y + targetBox.height / 2;
 
   // Start drag
-  await source.hover();
   await source.page().mouse.down();
 
   // Perform intermediate steps
@@ -121,10 +148,14 @@ export async function dragAndDrop(
  * @param fileInput - The file input element locator
  * @param filePaths - Array of file paths to upload
  * @param options - Optional configuration object
- * @param options.waitForUpload - Whether to wait for upload completion
- * @param options.uploadTimeout - Maximum time to wait for upload (in milliseconds)
- * @param options.validateFileTypes - Whether to validate file extensions
- * @param options.allowedTypes - Array of allowed file extensions
+ * @param options.waitForUpload - Wait for a common upload progress indicator (`.upload-progress`,
+ *   `.progress-bar`, `[data-testid="upload-progress"]`, `.uploading`, `.file-upload-progress`) to appear
+ *   (up to 5 s) and then disappear (up to `uploadTimeout`). Never throws: if no indicator appears, or one is
+ *   still visible after `uploadTimeout`, the call simply returns.
+ * @param options.uploadTimeout - Maximum time to wait for the indicators to disappear (in milliseconds, default 30000)
+ * @param options.validateFileTypes - Whether to validate file extensions (needs `allowedTypes` too)
+ * @param options.allowedTypes - Allowed file extensions, e.g. `['.pdf', '.jpg']`. Compared case-insensitively;
+ *   the leading dot is optional. Only checked when `validateFileTypes` is true.
  * @returns Promise that resolves when upload is complete
  *
  * @example
@@ -134,6 +165,7 @@ export async function dragAndDrop(
  *   ['./test-files/document.pdf', './test-files/image.jpg'],
  *   {
  *     waitForUpload: true,
+ *     validateFileTypes: true,
  *     allowedTypes: ['.pdf', '.jpg', '.png'],
  *     uploadTimeout: 30000
  *   }
@@ -152,10 +184,14 @@ export async function handleFileUpload(
 ) {
   // Validate file types if requested
   if (options?.validateFileTypes && options?.allowedTypes) {
+    const allowed = options.allowedTypes.map(normalizeExtension);
     for (const filePath of filePaths) {
-      const extension = filePath.toLowerCase().substring(filePath.lastIndexOf("."));
-      if (!options.allowedTypes.includes(extension)) {
-        throw new Error(`File type ${extension} is not allowed. Allowed types: ${options.allowedTypes.join(", ")}`);
+      const extension = fileExtension(filePath);
+      if (!allowed.includes(extension)) {
+        throw new Error(
+          `File type ${extension || "(none)"} is not allowed for ${filePath}. ` +
+            `Allowed types: ${options.allowedTypes.join(", ")}`,
+        );
       }
     }
   }
@@ -166,6 +202,7 @@ export async function handleFileUpload(
   // Wait for upload completion if requested
   if (options?.waitForUpload) {
     const timeout = options?.uploadTimeout ?? 30000;
+    const page = fileInput.page();
 
     // Common selectors for upload progress indicators
     const progressSelectors = [
@@ -176,39 +213,48 @@ export async function handleFileUpload(
       ".file-upload-progress",
     ];
 
-    // Wait for upload indicators to appear and disappear
-    try {
-      await Promise.race(
-        progressSelectors.map((selector) =>
-          fileInput
-            .page()
-            .locator(selector)
-            .first()
-            .waitFor({
-              state: "visible",
-              timeout: 5000,
-            })
-            .catch(() => {}),
-        ),
-      );
+    // Resolves true as soon as any indicator becomes visible, false once all of them failed to appear.
+    const indicatorAppeared = await new Promise<boolean>((resolve) => {
+      let pending = progressSelectors.length;
+      for (const selector of progressSelectors) {
+        page
+          .locator(selector)
+          .first()
+          .waitFor({ state: "visible", timeout: 5000 })
+          .then(
+            () => resolve(true),
+            () => {
+              if (--pending === 0) resolve(false);
+            },
+          );
+      }
+    });
 
-      // Wait for upload to complete (indicators disappear)
+    // Wait for the upload to complete (all indicators gone). Not reaching that within the timeout
+    // is not an error here: the caller asserts on the result of the upload.
+    if (indicatorAppeared) {
       await Promise.all(
         progressSelectors.map((selector) =>
-          fileInput
-            .page()
+          page
             .locator(selector)
             .first()
-            .waitFor({
-              state: "hidden",
-              timeout,
-            })
+            .waitFor({ state: "hidden", timeout })
             .catch(() => {}),
         ),
       );
-    } catch {
-      // If no progress indicators found, wait a reasonable time
-      await fileInput.page().waitForTimeout(2000);
     }
   }
+}
+
+/** Lower-case extension with a leading dot (`".pdf"`), or `""` when the file name has none. */
+function fileExtension(filePath: string): string {
+  const baseName = filePath.split(/[\\/]/).pop() ?? "";
+  const dot = baseName.lastIndexOf(".");
+  // dot === 0 is a dotfile such as ".gitignore", which has no extension
+  return dot > 0 ? baseName.slice(dot).toLowerCase() : "";
+}
+
+function normalizeExtension(type: string): string {
+  const lower = type.trim().toLowerCase();
+  return lower.startsWith(".") ? lower : `.${lower}`;
 }

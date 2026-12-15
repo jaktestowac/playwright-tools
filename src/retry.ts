@@ -9,6 +9,8 @@
  * @param options.maxRetries - Maximum number of retry attempts (default: 5)
  * @param options.baseDelay - Initial delay between retries in milliseconds (default: 1000)
  * @param options.maxDelay - Maximum delay between retries in milliseconds (default: 10000)
+ * @param options.backoffMultiplier - Factor the delay grows by after each failure (default: 2)
+ * @param options.onRetry - Called with (retryNumber, error) before each retry; awaited if it returns a promise
  * @returns Promise that resolves to the action's return value on success
  * @throws The last error encountered if all retry attempts fail
  *
@@ -50,6 +52,13 @@ export async function retryAction<T>(
     maxRetries?: number;
     baseDelay?: number;
     maxDelay?: number;
+    /** Factor the delay grows by after each failed attempt (default: 2). Values below 1 fall back to 2. */
+    backoffMultiplier?: number;
+    /**
+     * Called before each retry with the retry number (1 for the first retry) and the error that caused it.
+     * A returned promise is awaited; if the callback throws, retrying stops and that error is thrown.
+     */
+    onRetry?: (attempt: number, error: Error) => void | Promise<void>;
   },
 ): Promise<T> {
   // Validate and sanitize options to prevent infinite loops.
@@ -57,6 +66,9 @@ export async function retryAction<T>(
   const maxRetries = Math.max(0, Math.min(options?.maxRetries ?? 5, 100)); // Cap at 100 to prevent excessive retries
   const baseDelay = Math.max(0, Math.min(options?.baseDelay ?? 1000, 60000)); // Cap at 60 seconds
   const maxDelay = Math.max(baseDelay, Math.min(options?.maxDelay ?? 10000, 300000)); // Cap at 5 minutes
+  const requestedMultiplier = options?.backoffMultiplier ?? 2;
+  const backoffMultiplier =
+    Number.isFinite(requestedMultiplier) && requestedMultiplier >= 1 ? Math.min(requestedMultiplier, 100) : 2;
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
@@ -66,14 +78,20 @@ export async function retryAction<T>(
         throw error;
       }
 
-      // Calculate delay with exponential backoff, capped at maxDelay
-      const delay = Math.min(baseDelay * Math.pow(2, attempt), maxDelay);
+      if (options?.onRetry) {
+        await options.onRetry(attempt + 1, error instanceof Error ? error : new Error(String(error)));
+      }
 
-      // Add a small random jitter to prevent thundering herd problems
-      const jitter = Math.random() * 100;
+      // Calculate delay with exponential backoff, capped at maxDelay
+      const delay = Math.min(baseDelay * Math.pow(backoffMultiplier, attempt), maxDelay);
+
+      // Add a small random jitter to prevent thundering herd problems (none when baseDelay is 0)
+      const jitter = baseDelay > 0 ? Math.random() * 100 : 0;
       const totalDelay = delay + jitter;
 
-      await new Promise((resolve) => setTimeout(resolve, totalDelay));
+      if (totalDelay > 0) {
+        await new Promise((resolve) => setTimeout(resolve, totalDelay));
+      }
     }
   }
 

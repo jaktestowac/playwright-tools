@@ -26,7 +26,8 @@ export async function waitForElements(locators: Locator[], options?: { timeout?:
 
 /**
  * Check if an element exists in the DOM without throwing an error.
- * Uses the 'attached' state to determine existence.
+ * Uses the 'attached' state to determine existence. A locator that matches several elements counts as
+ * existing (the check is not strict).
  *
  * @param locator - The Playwright locator for the element to check
  * @param options - Optional configuration object
@@ -47,7 +48,8 @@ export async function elementExists(locator: Locator, options?: { timeout?: numb
     if (options?.timeout === 0) {
       return (await locator.count()) > 0;
     }
-    await locator.waitFor({ state: "attached", timeout: options?.timeout ?? 5000 });
+    // first(): waitFor is strict and would throw (→ false) when the locator matches 2+ elements.
+    await locator.first().waitFor({ state: "attached", timeout: options?.timeout ?? 5000 });
     return true;
   } catch {
     return false;
@@ -104,7 +106,8 @@ export async function getAttributesFromElements(
 
 /**
  * Check if an element is enabled and ready for interaction.
- * Waits for the element to be visible and enabled before returning the result.
+ * Waits for the element to be visible, then returns whether it is enabled.
+ * If the locator matches several elements, the first one is checked (narrow the locator to check another).
  *
  * @param locator - The Playwright locator to check
  * @param options - Optional configuration object
@@ -121,12 +124,14 @@ export async function getAttributesFromElements(
  */
 export async function isElementEnabled(locator: Locator, options?: { timeout?: number }): Promise<boolean> {
   try {
+    // isVisible/waitFor/isEnabled are strict: on a multi-match they throw, which used to read as "disabled".
+    const element = locator.first();
     // timeout: 0 means "check right now" (it used to be silently replaced by 5000).
     if (options?.timeout === 0) {
-      return (await locator.isVisible()) && (await locator.isEnabled());
+      return (await element.isVisible()) && (await element.isEnabled());
     }
-    await locator.waitFor({ state: "visible", timeout: options?.timeout ?? 5000 });
-    return await locator.isEnabled();
+    await element.waitFor({ state: "visible", timeout: options?.timeout ?? 5000 });
+    return await element.isEnabled();
   } catch {
     return false;
   }
@@ -138,7 +143,8 @@ export async function isElementEnabled(locator: Locator, options?: { timeout?: n
  *
  * @param locator - The Playwright locator to wait for
  * @param options - Optional configuration object
- * @param options.timeout - Maximum total time to wait (in milliseconds)
+ * @param options.timeout - Maximum total time to wait, including the pauses between attempts
+ *   (in milliseconds, default 30000, capped at 300000). `0` checks once, immediately.
  * @param options.retries - Number of retry attempts (default: 3)
  * @returns Promise that resolves when element is visible
  *
@@ -153,22 +159,42 @@ export async function isElementEnabled(locator: Locator, options?: { timeout?: n
 export async function waitForVisibleWithRetry(locator: Locator, options?: { timeout?: number; retries?: number }) {
   // Validate and sanitize options to prevent infinite loops
   const maxRetries = Math.max(0, Math.min(options?.retries ?? 3, 20)); // Cap at 20 retries
-  const maxTimeout = Math.max(1000, Math.min(options?.timeout || 30000, 300000)); // Cap at 5 minutes
-  const retryTimeout = Math.floor(maxTimeout / (maxRetries + 1)); // Ensure we don't exceed total timeout
+  const totalTimeout = Math.max(0, Math.min(options?.timeout ?? 30000, 300000)); // Cap at 5 minutes
+
+  // timeout: 0 means "check right now". (Passing 0 to waitFor would mean "wait forever".)
+  if (totalTimeout === 0) {
+    if (await locator.isVisible()) return;
+    throw new Error("waitForVisibleWithRetry: element is not visible (timeout: 0)");
+  }
+
+  // Everything, attempts and backoff pauses alike, has to fit before this deadline.
+  const deadline = Date.now() + totalTimeout;
+  const attemptTimeout = Math.max(1, Math.floor(totalTimeout / (maxRetries + 1)));
+  let lastError: unknown = new Error(`waitForVisibleWithRetry: element not visible after ${totalTimeout}ms`);
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+
     try {
-      await locator.waitFor({ state: "visible", timeout: retryTimeout });
+      // The last attempt gets whatever time is left.
+      const timeout = attempt === maxRetries ? remaining : Math.min(attemptTimeout, remaining);
+      await locator.waitFor({ state: "visible", timeout });
       return;
     } catch (error) {
-      if (attempt === maxRetries) {
-        throw error;
-      }
-      // Add exponential backoff with jitter to prevent thundering herd
-      const delay = Math.min(1000 * Math.pow(2, attempt), 5000) + Math.random() * 100;
-      await new Promise((resolve) => setTimeout(resolve, delay));
+      lastError = error;
     }
+
+    if (attempt === maxRetries) break;
+
+    // Exponential backoff with jitter, but never more than half the remaining time,
+    // so the remaining attempts still get a chance to run.
+    const backoff = Math.min(1000 * Math.pow(2, attempt), 5000) + Math.random() * 100;
+    const pause = Math.min(backoff, Math.max(0, (deadline - Date.now()) / 2));
+    await new Promise((resolve) => setTimeout(resolve, pause));
   }
+
+  throw lastError;
 }
 
 /**
@@ -278,29 +304,49 @@ export async function scrollToElement(
   await locator.scrollIntoViewIfNeeded();
 
   await locator.evaluate(
-    (element, scrollOptions) => {
+    async (element, scrollOptions) => {
       element.scrollIntoView({
         behavior: scrollOptions.behavior,
         block: scrollOptions.block,
         inline: scrollOptions.inline,
       });
+
+      // Wait for a smooth scroll to finish: the element has not moved for several frames
+      // (this also covers scrolling inside nested containers). Capped so it cannot hang.
+      if (scrollOptions.behavior === "smooth") {
+        await new Promise<void>((resolve) => {
+          const startedAt = performance.now();
+          const cap = setTimeout(resolve, 3000);
+          let last = element.getBoundingClientRect();
+          let stableFrames = 0;
+          const tick = () => {
+            const rect = element.getBoundingClientRect();
+            stableFrames = rect.top === last.top && rect.left === last.left ? stableFrames + 1 : 0;
+            last = rect;
+            // A few frames of slack at the start: the animation may not have begun yet.
+            if (stableFrames >= 5 && performance.now() - startedAt > 50) {
+              clearTimeout(cap);
+              resolve();
+            } else {
+              requestAnimationFrame(tick);
+            }
+          };
+          requestAnimationFrame(tick);
+        });
+      }
     },
     { behavior, block, inline },
   );
 
-  // Apply additional offset if specified
+  // Apply the offset only after scrolling has settled, and instantly: calling scrollBy during a
+  // smooth scroll (or with CSS `scroll-behavior: smooth`) would be cancelled or overridden.
   if (options?.offset) {
     const { x = 0, y = 0 } = options.offset;
     await locator.page().evaluate(
       ([offsetX, offsetY]) => {
-        window.scrollBy(offsetX, offsetY);
+        window.scrollBy({ left: offsetX, top: offsetY, behavior: "instant" as ScrollBehavior });
       },
       [x, y],
     );
-  }
-
-  // Wait for scroll animation to complete
-  if (behavior === "smooth") {
-    await locator.page().waitForTimeout(500);
   }
 }
