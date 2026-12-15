@@ -39,6 +39,30 @@ const contrastIssues = await validateColorContrast(page);
 expect(contrastIssues).toHaveLength(0);
 ```
 
+## `checkAccessibility`
+
+```typescript
+import { checkAccessibility } from "playwright-tools";
+
+const a11y = await checkAccessibility(page.getByRole('button', { name: 'Menu' }), {
+  checkRole: true,        // adds `role`
+  checkLabel: true,       // adds `accessibleName`
+  checkDescription: true, // adds `accessibleDescription`
+  checkExpanded: true,    // 0.2.0: adds `expanded`
+});
+// { role: 'button', accessibleName: 'Menu', accessibleDescription: null, focusable: true, expanded: false }
+```
+
+`focusable` is always returned. Since 0.2.0, `checkExpanded`, `checkPressed`, `checkChecked` and `checkSelected` add `expanded`, `pressed`, `checked` and `selected`:
+
+- Native state wins: a checkbox or radio's `checked`, an `<option>`'s `selected`, a `<details>` element's `open`. Otherwise the matching `aria-*` attribute is read.
+- `"mixed"` (and an indeterminate checkbox) reads as `false`. To check for it, use `expect(locator).toHaveAttribute('aria-checked', 'mixed')`.
+- The key is left out when the element has no such state.
+
+Without these options the result is the same as in 0.1.x. `checkFocusable` is deprecated: it never had an effect, because `focusable` is always returned.
+
+The result type is `AccessibilityData`. Its `label` and `description` keys were never returned and are deprecated; use `accessibleName` and `accessibleDescription`.
+
 ## ARIA Testing
 
 ```typescript

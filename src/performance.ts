@@ -1,6 +1,33 @@
 import { PerformanceMetrics } from "./types";
 
 /**
+ * Metric for a failed operation. `failed` is the field to read; `context.error = true` is still
+ * written for code that checks it (deprecated, use `failed`).
+ */
+function failedMetric(startTime: number, endTime: number, context?: Record<string, any>): PerformanceMetrics {
+  return {
+    duration: endTime - startTime,
+    startTime,
+    endTime,
+    context: { ...context, error: true },
+    failed: true,
+  };
+}
+
+/** A metric counts as failed when it has `failed`, or the legacy `context.error` flag. */
+function isFailedMetric(metric: PerformanceMetrics): boolean {
+  return metric.failed === true || !!metric.context?.error;
+}
+
+function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return (
+    value !== null &&
+    (typeof value === "object" || typeof value === "function") &&
+    typeof (value as { then?: unknown }).then === "function"
+  );
+}
+
+/**
  * Performance monitoring utility for tracking function execution times
  */
 export class PerformanceMonitor {
@@ -47,12 +74,7 @@ export class PerformanceMonitor {
       return result;
     } catch (error) {
       const endTime = performance.now();
-      this.recordMetric(name, {
-        duration: endTime - startTime,
-        startTime,
-        endTime,
-        context: { ...context, error: true },
-      });
+      this.recordMetric(name, failedMetric(startTime, endTime, context));
       throw error;
     }
   }
@@ -90,12 +112,7 @@ export class PerformanceMonitor {
       return result;
     } catch (error) {
       const endTime = performance.now();
-      this.recordMetric(name, {
-        duration: endTime - startTime,
-        startTime,
-        endTime,
-        context: { ...context, error: true },
-      });
+      this.recordMetric(name, failedMetric(startTime, endTime, context));
       throw error;
     }
   }
@@ -141,7 +158,7 @@ export class PerformanceMonitor {
     }
 
     const durations = metrics.map((m) => m.duration);
-    const errorCount = metrics.filter((m) => m.context?.error).length;
+    const errorCount = metrics.filter(isFailedMetric).length;
 
     return {
       count: metrics.length,
@@ -202,16 +219,78 @@ export class PerformanceMonitor {
 // Global performance monitor instance
 export const performanceMonitor = new PerformanceMonitor();
 
+/** The members of the global monitor the decorator needs; `recordMetric` is protected, `enabled` private. */
+type MonitorInternals = {
+  enabled: boolean;
+  recordMetric(name: string, metric: PerformanceMetrics): void;
+};
+
 /**
- * Decorator for measuring function performance
+ * Decorator (legacy `experimentalDecorators` form) that records each call of a method in the global
+ * `performanceMonitor`.
+ *
+ * A method that returns a promise (or any thenable) is timed until it settles and the decorated method
+ * returns a promise, as before. A method that returns a plain value now returns that value synchronously
+ * (it used to be wrapped in a promise, contradicting the method's declared type), and a synchronous
+ * throw is rethrown synchronously.
  */
 export function measurePerformance(name?: string) {
   return function (target: any, propertyKey: string, descriptor: PropertyDescriptor) {
     const method = descriptor.value;
     const operationName = name || `${target.constructor.name}.${propertyKey}`;
 
-    descriptor.value = async function (...args: any[]) {
-      return await performanceMonitor.measure(() => method.apply(this, args), operationName, { args: args.length });
+    descriptor.value = function (this: unknown, ...args: any[]) {
+      const monitor = performanceMonitor as unknown as MonitorInternals;
+      if (!monitor.enabled) {
+        return method.apply(this, args);
+      }
+
+      const context = { args: args.length };
+      const startTime = performance.now();
+      const startMemory = process.memoryUsage();
+      const recordSuccess = () => {
+        const endTime = performance.now();
+        const endMemory = process.memoryUsage();
+        monitor.recordMetric(operationName, {
+          duration: endTime - startTime,
+          startTime,
+          endTime,
+          memoryUsage: {
+            rss: endMemory.rss - startMemory.rss,
+            heapTotal: endMemory.heapTotal - startMemory.heapTotal,
+            heapUsed: endMemory.heapUsed - startMemory.heapUsed,
+            external: endMemory.external - startMemory.external,
+            arrayBuffers: endMemory.arrayBuffers - startMemory.arrayBuffers,
+          },
+          context,
+        });
+      };
+      const recordFailure = () =>
+        monitor.recordMetric(operationName, failedMetric(startTime, performance.now(), context));
+
+      let result: unknown;
+      try {
+        result = method.apply(this, args);
+      } catch (error) {
+        recordFailure();
+        throw error;
+      }
+
+      if (isThenable(result)) {
+        return Promise.resolve(result).then(
+          (value) => {
+            recordSuccess();
+            return value;
+          },
+          (error: unknown) => {
+            recordFailure();
+            throw error;
+          },
+        );
+      }
+
+      recordSuccess();
+      return result;
     };
 
     return descriptor;
@@ -291,7 +370,7 @@ export class PerformanceAlertMonitor extends PerformanceMonitor {
     }
 
     // Check for errors
-    if (metric.context?.error) {
+    if (isFailedMetric(metric)) {
       this.alerts.push({
         timestamp: new Date().toISOString(),
         operation: name,

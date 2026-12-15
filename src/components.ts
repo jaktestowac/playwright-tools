@@ -20,10 +20,36 @@ import {
   Alert,
   AccordionOptions,
   Accordion,
+  Modal,
+  Dropdown,
+  TableComponent,
+  DatePicker,
+  Tabs,
+  Pagination,
+  ComponentTextMatchOptions,
 } from "./types";
+import { getDefaultTimeout } from "./config";
 
 function escapeForHasText(value: unknown) {
   return String(value).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+}
+
+/**
+ * The timeout a component waits for, read at call time:
+ * `timeout`, then `defaultTimeout`, then the library-wide default from `configureTools`.
+ */
+function componentTimeout(options: ComponentOptions) {
+  return options.timeout ?? options.defaultTimeout ?? getDefaultTimeout();
+}
+
+/** For `filter({ hasText })`: the element's whole text, trimmed, equals `text` (case-sensitive). */
+function exactTextPattern(text: string) {
+  const escaped = String(text).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`^\\s*${escaped}\\s*$`);
+}
+
+function isExact(options?: ComponentTextMatchOptions) {
+  return options?.exact === true;
 }
 
 /**
@@ -62,10 +88,18 @@ function idSelector(id: string) {
  * 2. a visible panel inside the widget root, when the root contains panels;
  * 3. a visible panel anywhere on the page (portalled popups).
  * The strategy found by the last `resolve()` is reused by the synchronous getters.
+ * A `fixedPanel` (the `panel` option) skips all of that and is used as is.
  */
-function createPanelResolver(page: Page, root: Locator, trigger: () => Locator, panelSelector: string) {
+function createPanelResolver(
+  page: Page,
+  root: Locator,
+  trigger: () => Locator,
+  panelSelector: string,
+  fixedPanel?: Locator,
+) {
   const visibleSel = `${anyOf(panelSelector)}:visible`;
-  type Resolved = { panel: Locator; visible: Locator };
+  // `fixed`: `visible` is the panel itself, which exists while hidden, so check isVisible() not count().
+  type Resolved = { panel: Locator; visible: Locator; fixed?: boolean };
   let last: Resolved | null = null;
 
   function visibleOnPage(): Resolved {
@@ -74,6 +108,11 @@ function createPanelResolver(page: Page, root: Locator, trigger: () => Locator, 
   }
 
   async function resolve(): Promise<Resolved> {
+    if (fixedPanel) {
+      const p = fixedPanel.first();
+      last = { panel: p, visible: p, fixed: true };
+      return last;
+    }
     const id = await controlledId(trigger());
     if (id && (await page.locator(idSelector(id)).count()) > 0) {
       last = {
@@ -90,10 +129,17 @@ function createPanelResolver(page: Page, root: Locator, trigger: () => Locator, 
   }
 
   function current(): Resolved {
+    if (fixedPanel) return { panel: fixedPanel.first(), visible: fixedPanel.first(), fixed: true };
     return last ?? visibleOnPage();
   }
 
-  return { resolve, current };
+  /** True when the resolved panel is shown right now (no waiting). */
+  async function isShown(resolved: Resolved) {
+    if (resolved.fixed) return resolved.visible.isVisible();
+    return (await resolved.visible.count()) > 0;
+  }
+
+  return { resolve, current, isShown };
 }
 
 /** Formats a Date as YYYY-MM-DD in local time (toISOString() would use UTC). */
@@ -112,7 +158,14 @@ export function createComponent<T extends object = {}>(
   options: ComponentOptions = {},
   extensions?: T,
 ): ComponentBase & T {
-  const defaultTimeout = options.defaultTimeout ?? 30000;
+  async function waitForVisible(timeout: number = componentTimeout(options)) {
+    try {
+      await root.waitFor({ state: "visible", timeout });
+      return true;
+    } catch {
+      return false;
+    }
+  }
 
   // NOTE: avoid relying on `this` inside methods so users can safely destructure/compose.
   const base: ComponentBase = {
@@ -124,17 +177,20 @@ export function createComponent<T extends object = {}>(
       return root.locator(selector);
     },
 
-    async waitForReady(timeout: number = defaultTimeout) {
+    async waitForReady(timeout: number = componentTimeout(options)) {
       await root.waitFor({ state: "attached", timeout });
     },
 
-    async isVisible(timeout: number = defaultTimeout) {
-      try {
-        await root.waitFor({ state: "visible", timeout });
-        return true;
-      } catch {
-        return false;
-      }
+    /**
+     * Waits up to `timeout` for the root to become visible; `false` when it does not.
+     * Same as `waitForVisible`. For the current state without waiting, use `root.isVisible()`.
+     */
+    async isVisible(timeout?: number) {
+      return waitForVisible(timeout);
+    },
+
+    async waitForVisible(timeout?: number) {
+      return waitForVisible(timeout);
     },
 
     extend<T>(extensions: T) {
@@ -151,7 +207,7 @@ export function createModal<T extends object = {}>(
   root: Locator,
   options: ModalOptions = {},
   extensions?: T,
-) {
+): Modal & T {
   const base = createComponent(page, root, options);
   const titleSelector = options.titleSelector || "h1, h2, .modal-title";
   const contentSelector = options.contentSelector || ".modal-body, .content";
@@ -215,7 +271,7 @@ export function createModal<T extends object = {}>(
     },
   });
 
-  return extensions ? modal.extend(extensions) : modal;
+  return (extensions ? modal.extend(extensions) : modal) as Modal & T;
 }
 
 // Dropdown component (simple)
@@ -224,14 +280,16 @@ export function createDropdown<T extends object = {}>(
   root: Locator,
   options: DropdownOptions = {},
   extensions?: T,
-) {
+): Dropdown & { search(query: string): Promise<void> } & T {
   const base = createComponent(page, root, options);
   const triggerSelector = options.triggerSelector || 'button, [role="button"], .trigger';
   const panelSelector = options.panelSelector || '.dropdown-panel, [role="menu"], .menu';
   const optionSelector = options.optionSelector || 'li, .option, [role="option"]';
+  const searchInputSelector =
+    options.searchInputSelector || 'input[type="search"], input[placeholder], input[aria-label*="search"]';
 
   const trigger = () => root.locator(triggerSelector).first();
-  const panels = createPanelResolver(page, root, trigger, panelSelector);
+  const panels = createPanelResolver(page, root, trigger, panelSelector, options.panel);
 
   async function open() {
     const t = trigger();
@@ -241,7 +299,7 @@ export function createDropdown<T extends object = {}>(
       await root.click();
     }
     const { visible } = await panels.resolve();
-    await visible.waitFor({ state: "visible", timeout: options.defaultTimeout ?? 30000 });
+    await visible.waitFor({ state: "visible", timeout: componentTimeout(options) });
   }
 
   async function close() {
@@ -249,17 +307,18 @@ export function createDropdown<T extends object = {}>(
   }
 
   async function isOpen() {
-    const { visible } = await panels.resolve();
-    return (await visible.count()) > 0;
+    return panels.isShown(await panels.resolve());
   }
 
   function optionsLocator() {
     return panels.current().panel.locator(optionSelector);
   }
 
-  async function selectByText(text: string) {
+  async function selectByText(text: string, matchOptions?: ComponentTextMatchOptions) {
     const { panel } = await panels.resolve();
-    const candidate = panel.locator(`${anyOf(optionSelector)}:visible:has-text("${escapeForHasText(text)}")`);
+    const candidate = isExact(matchOptions)
+      ? panel.locator(`${anyOf(optionSelector)}:visible`).filter({ hasText: exactTextPattern(text) })
+      : panel.locator(`${anyOf(optionSelector)}:visible:has-text("${escapeForHasText(text)}")`);
     const count = await candidate.count();
     if (!count) throw new Error(`No option found with text: ${text}`);
     await candidate.first().click();
@@ -271,7 +330,7 @@ export function createDropdown<T extends object = {}>(
   }
 
   async function search(query: string) {
-    const input = root.locator('input[type="search"], input[placeholder], input[aria-label*="search"]');
+    const input = root.locator(searchInputSelector);
     if ((await input.count()) > 0) {
       await input.first().fill(query);
       await page.waitForTimeout(100);
@@ -293,8 +352,8 @@ export function createDropdown<T extends object = {}>(
     getOptions() {
       return optionsLocator();
     },
-    async selectByText(text: string) {
-      return selectByText(text);
+    async selectByText(text: string, matchOptions?: ComponentTextMatchOptions) {
+      return selectByText(text, matchOptions);
     },
     async selectByIndex(i: number) {
       return selectByIndex(i);
@@ -304,7 +363,9 @@ export function createDropdown<T extends object = {}>(
     },
   });
 
-  return extensions ? dropdown.extend(extensions) : dropdown;
+  return (extensions ? dropdown.extend(extensions) : dropdown) as Dropdown & {
+    search(query: string): Promise<void>;
+  } & T;
 }
 
 // Table component
@@ -313,10 +374,10 @@ export function createTableComponent<T extends object = {}>(
   root: Locator,
   options: TableComponentOptions = {},
   extensions?: T,
-) {
+): TableComponent & T {
   const base = createComponent(page, root, options);
   const headerSelector = options.headerSelector || "th";
-  const rowSelector = options.rowSelector || "tr";
+  const rowSelector = options.bodyRowSelector || options.rowSelector || "tr";
   const cellSelector = options.cellSelector || "td";
 
   function headers() {
@@ -355,7 +416,12 @@ export function createTableComponent<T extends object = {}>(
     return result;
   }
 
-  function findRowByCellText(text: string) {
+  function findRowByCellText(text: string, matchOptions?: ComponentTextMatchOptions) {
+    if (isExact(matchOptions)) {
+      // A row with a cell whose whole text equals `text`, not merely a row containing it.
+      const exactCell = page.locator(cellSelector).filter({ hasText: exactTextPattern(text) });
+      return rows().filter({ has: exactCell });
+    }
     const sel = `${anyOf(rowSelector)}:has-text("${escapeForHasText(text)}")`;
     return root.locator(sel);
   }
@@ -380,15 +446,15 @@ export function createTableComponent<T extends object = {}>(
     async extractRowData(i: number) {
       return extractRowData(i);
     },
-    findRowByCellText(text: string) {
-      return findRowByCellText(text);
+    findRowByCellText(text: string, matchOptions?: ComponentTextMatchOptions) {
+      return findRowByCellText(text, matchOptions);
     },
     async selectRow(i: number) {
       return selectRow(i);
     },
   });
 
-  return extensions ? table.extend(extensions) : table;
+  return (extensions ? table.extend(extensions) : table) as TableComponent & T;
 }
 
 // DatePicker component
@@ -397,7 +463,7 @@ export function createDatePicker<T extends object = {}>(
   root: Locator,
   options: DatePickerOptions = {},
   extensions?: T,
-) {
+): DatePicker & T {
   const base = createComponent(page, root, options);
   const inputSelector = options.inputSelector || 'input[type="date"], input.date-input';
   const calendarButtonSelector = options.calendarButtonSelector || 'button[aria-haspopup="dialog"], .calendar-button';
@@ -518,7 +584,7 @@ export function createDatePicker<T extends object = {}>(
     },
   });
 
-  return extensions ? datePicker.extend(extensions) : datePicker;
+  return (extensions ? datePicker.extend(extensions) : datePicker) as DatePicker & T;
 }
 
 // Tabs component
@@ -527,15 +593,17 @@ export function createTabs<T extends object = {}>(
   root: Locator,
   options: TabsOptions = {},
   extensions?: T,
-) {
+): Tabs & T {
   const base = createComponent(page, root, options);
   const tabSelector = options.tabSelector || 'button[role="tab"], .tab';
+  const panelSelector = options.panelSelector || '[role="tabpanel"], .tab-panel';
 
   function tabs() {
     return root.locator(tabSelector);
   }
 
-  function tabByText(text: string) {
+  function tabByText(text: string, matchOptions?: ComponentTextMatchOptions) {
+    if (isExact(matchOptions)) return tabs().filter({ hasText: exactTextPattern(text) });
     return root.locator(`${anyOf(tabSelector)}:has-text("${escapeForHasText(text)}")`);
   }
 
@@ -543,8 +611,8 @@ export function createTabs<T extends object = {}>(
     await tabs().nth(index).click();
   }
 
-  async function selectTabByText(text: string) {
-    const t = tabByText(text);
+  async function selectTabByText(text: string, matchOptions?: ComponentTextMatchOptions) {
+    const t = tabByText(text, matchOptions);
     if ((await t.count()) === 0) throw new Error(`Tab not found: ${text}`);
     await t.first().click();
   }
@@ -554,12 +622,22 @@ export function createTabs<T extends object = {}>(
     return root.locator(`${tab}[aria-selected="true"], ${tab}.active`).first();
   }
 
+  async function activePanel() {
+    // The panel named by the active tab's aria-controls, else the visible panel in the root.
+    const id = await controlledId(activeTab());
+    if (id) {
+      const byId = page.locator(idSelector(id));
+      if ((await byId.count()) > 0) return byId.first();
+    }
+    return root.locator(`${anyOf(panelSelector)}:visible`).first();
+  }
+
   const tabsComp = base.extend({
     async selectTab(i: number) {
       return selectTab(i);
     },
-    async selectTabByText(text: string) {
-      return selectTabByText(text);
+    async selectTabByText(text: string, matchOptions?: ComponentTextMatchOptions) {
+      return selectTabByText(text, matchOptions);
     },
     getActiveTab() {
       return activeTab();
@@ -567,9 +645,12 @@ export function createTabs<T extends object = {}>(
     getTabs() {
       return tabs();
     },
+    async getActivePanel() {
+      return activePanel();
+    },
   });
 
-  return extensions ? tabsComp.extend(extensions) : tabsComp;
+  return (extensions ? tabsComp.extend(extensions) : tabsComp) as Tabs & T;
 }
 
 // Pagination component
@@ -578,7 +659,7 @@ export function createPagination<T extends object = {}>(
   root: Locator,
   options: PaginationOptions = {},
   extensions?: T,
-) {
+): Pagination & T {
   const base = createComponent(page, root, options);
   const nextSelector = options.nextSelector || '.next, [aria-label="next"]';
   const prevSelector = options.prevSelector || '.prev, [aria-label="previous"]';
@@ -645,7 +726,7 @@ export function createPagination<T extends object = {}>(
     },
   });
 
-  return extensions ? pagination.extend(extensions) : pagination;
+  return (extensions ? pagination.extend(extensions) : pagination) as Pagination & T;
 }
 
 // Combobox whose dropdown items are a grid
@@ -669,7 +750,7 @@ export function createComboboxWithGrid<T extends object = {}>(
     return root.locator(triggerSelector).first();
   }
 
-  const panels = createPanelResolver(page, root, trigger, dropdownSelector);
+  const panels = createPanelResolver(page, root, trigger, dropdownSelector, options.panel);
   // Set when the controlled element (aria-controls) is itself the grid.
   let panelIsGrid = false;
 
@@ -704,7 +785,7 @@ export function createComboboxWithGrid<T extends object = {}>(
     const { visible } = await resolvePanel();
     await visible.waitFor({
       state: "visible",
-      timeout: options.defaultTimeout ?? 30000,
+      timeout: componentTimeout(options),
     });
   }
 
@@ -713,8 +794,7 @@ export function createComboboxWithGrid<T extends object = {}>(
   }
 
   async function isOpen() {
-    const { visible } = await resolvePanel();
-    return (await visible.count()) > 0;
+    return panels.isShown(await resolvePanel());
   }
 
   async function toggle() {
@@ -753,12 +833,18 @@ export function createComboboxWithGrid<T extends object = {}>(
     await getRow(index).click();
   }
 
-  async function selectRowByCellText(cellSelector: string, text: string) {
+  async function selectRowByCellText(cellSelector: string, text: string, matchOptions?: ComponentTextMatchOptions) {
     await resolvePanel();
-    const escaped = escapeForHasText(text);
-    const row = grid()
-      .locator(`${anyOf(rowSelector)}:has(${anyOf(cellSelector)}:has-text("${escaped}"))`)
-      .first();
+    let row: Locator;
+    if (isExact(matchOptions)) {
+      const exactCell = page.locator(cellSelector).filter({ hasText: exactTextPattern(text) });
+      row = grid().locator(rowSelector).filter({ has: exactCell }).first();
+    } else {
+      const escaped = escapeForHasText(text);
+      row = grid()
+        .locator(`${anyOf(rowSelector)}:has(${anyOf(cellSelector)}:has-text("${escaped}"))`)
+        .first();
+    }
     if ((await row.count()) === 0) {
       throw new Error(`No grid row found with cell text: ${text}`);
     }
@@ -793,8 +879,8 @@ export function createComboboxWithGrid<T extends object = {}>(
     async selectRow(i: number) {
       return selectRow(i);
     },
-    async selectRowByCellText(cellSelector: string, text: string) {
-      return selectRowByCellText(cellSelector, text);
+    async selectRowByCellText(cellSelector: string, text: string, matchOptions?: ComponentTextMatchOptions) {
+      return selectRowByCellText(cellSelector, text, matchOptions);
     },
   });
 
@@ -826,13 +912,18 @@ export function createTextInput<T extends object = {}>(
   async function getValue() {
     // inputValue() only works on <input>/<textarea>/<select>; contenteditable
     // elements (matched by the default selector) fall back to textContent.
+    const el = input();
     try {
-      return (await input().inputValue()) || "";
+      return (await el.inputValue()) || "";
     } catch (error) {
-      if (!/not an <input>|not an input/i.test(String((error as Error)?.message ?? error))) {
-        throw error;
-      }
-      return (await input().textContent()) || "";
+      // Other failures (timeout, missing element) are rethrown; count() first so a missing
+      // element does not wait a second time in evaluate().
+      if ((await el.count()) === 0) throw error;
+      const usesText = await el.evaluate(
+        (node) => (node as HTMLElement).isContentEditable || !node.matches("input, textarea, select"),
+      );
+      if (!usesText) throw error;
+      return (await el.textContent()) || "";
     }
   }
 
@@ -954,8 +1045,12 @@ export function createRadioGroup<T extends object = {}>(
     await r.click();
   }
 
-  async function selectByLabelText(text: string) {
-    const label = root.locator(`label:has-text("${escapeForHasText(text)}")`).first();
+  async function selectByLabelText(text: string, matchOptions?: ComponentTextMatchOptions) {
+    const label = (
+      isExact(matchOptions)
+        ? root.locator("label").filter({ hasText: exactTextPattern(text) })
+        : root.locator(`label:has-text("${escapeForHasText(text)}")`)
+    ).first();
     if ((await label.count()) === 0) throw new Error(`Radio label not found: ${text}`);
     await label.click();
   }
@@ -967,8 +1062,8 @@ export function createRadioGroup<T extends object = {}>(
     async selectByValue(value: string) {
       return selectByValue(value);
     },
-    async selectByLabelText(text: string) {
-      return selectByLabelText(text);
+    async selectByLabelText(text: string, matchOptions?: ComponentTextMatchOptions) {
+      return selectByLabelText(text, matchOptions);
     },
   });
 

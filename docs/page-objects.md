@@ -94,6 +94,83 @@ const p = withComponents(
 );
 ```
 
+## Typing page objects: `PageObject`
+
+`PageObject` is the type `createPageObject` returns. Use it for variables, parameters and fixtures; `withComponents` and `ComponentsFactory` accept it.
+
+```ts
+import { createPageObject, type PageObject } from "playwright-tools";
+
+function loginAs(po: PageObject, user: string) {
+  return po.safeFill(po.getByLabel("Username"), user);
+}
+```
+
+The `getBy*` methods (`getByRole`, `getByText`, `getByLabel`, `getByPlaceholder`, `getByAltText`, `getByTitle`) now have a first signature typed like Playwright's own `Page` methods, so your editor completes roles and options. The old loose signature is still there, so code that compiled before still compiles.
+
+## Timeouts
+
+Methods that wait use, in this order: the `timeout` you pass to the call, the page object's `defaultTimeout` option, then the library default. The library default is 30000 ms; change it once with `configureTools`:
+
+```ts
+import { configureTools } from "playwright-tools";
+
+configureTools({ defaultTimeout: 10_000 });
+```
+
+The default is read on every call, so `configureTools` also applies to page objects created before it ran.
+
+## Navigation and measuring
+
+`navigate()` returns nothing, unless the page object was created with `enablePerformanceMonitoring: true`; then it returns `{ result, duration, name }`. When you always want the measurement, call `measureNavigate()`. It takes the same options and always returns `{ result, duration, name }`.
+
+```ts
+const { duration } = await p.measureNavigate({ waitUntil: "load" });
+```
+
+## Destructuring and replacing methods
+
+Methods can be destructured or passed as callbacks:
+
+```ts
+const { reload, cleanup, getByRole } = createPageObject(page, "/settings");
+await reload();
+```
+
+Methods that call other methods go through the page object, so a method you replace is used everywhere. For example, after `p.extend({ waitForReady: myWait })` (or `p.waitForReady = myWait`), `reload()`, `goBack()`, `goForward()` and `refresh()` all call `myWait`. `measurePageLoad()` likewise measures a replaced `navigate()`.
+
+## Wrapper options
+
+The page-object wrappers accept the same options as the helpers they call:
+
+| Method                                                             | Options                                                                                                                                                                                                 |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `safeClick(locator, options)` / `safeFill(locator, text, options)` | Everything `safeClick` / `safeFill` take (`timeout`, `force`, `noWaitAfter`, `trial`, `catchErrors`, `onError`), plus `retries`. With `catchErrors: true` a failure returns `false` and is not retried. |
+| `handleDialog(action, options)`                                    | `accept`, `promptText`, `expectedMessage` (string for an exact match, or RegExp), `timeout` (default 100 ms after the action), `requireDialog`.                                                         |
+| `waitForNetworkRequest(urlPattern, options)`                       | `urlPattern` can be a string or a RegExp; `method`, `status`, `timeout`.                                                                                                                                |
+
+## Cleanup
+
+`cleanup()` waits for the `networkidle` load state, then clears `localStorage` if you passed `baseUrl` in the page object's options. Pass options to choose either step:
+
+```ts
+await p.cleanup({ clearStorage: true, waitForNetworkIdle: false });
+```
+
+| Option               | Default                                             |
+| -------------------- | --------------------------------------------------- |
+| `clearStorage`       | `true` when `options.baseUrl` was set, else `false` |
+| `waitForNetworkIdle` | `true`                                              |
+
+## Deprecated methods
+
+These still work as before and will be removed in 1.0.
+
+| Deprecated                           | Why                                                                                                                                            | Use instead                                           |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| `first()`, `last()`, `nth(i)`        | They match every `:first-child` / `:last-child` / `:nth-child()` element in the whole document, not the first, last or nth match of a locator. | `locator.first()`, `locator.last()`, `locator.nth(i)` |
+| `waitForSelector(selector, timeout)` | Returns an `ElementHandle`, which Playwright discourages.                                                                                      | `p.locator(selector).waitFor({ timeout })`            |
+
 ## Best Practices
 
 - Keep page objects focused on a single page or component

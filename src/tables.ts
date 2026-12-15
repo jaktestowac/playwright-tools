@@ -54,15 +54,45 @@ async function getText(locator: Locator): Promise<string> {
  * @param options.cellSelector - Custom selector for table cells
  * @returns Promise that resolves to table data as array of objects
  *
+ * The return type follows the options when TypeScript can see them: `format: "array"` gives `string[][]`,
+ * the default object format gives `Record<string, string>[]`, and with `transformCell` the cell type is
+ * `unknown`. An options value typed as plain `ExtractTableDataOptions` gives the union, as before.
+ *
  * @example
  * ```typescript
  * const tableData = await extractTableData(page.locator('table'), {
  *   includeHeaders: true
  * });
  * // Returns: [{ Name: 'John', Age: '25', Email: 'john@example.com' }, ...]
+ *
+ * const rows = await extractTableData(page.locator('table'), { format: 'array' });
+ * // rows: string[][]
  * ```
  */
-export async function extractTableData(tableLocator: Locator, options?: ExtractTableDataOptions) {
+export async function extractTableData(
+  tableLocator: Locator,
+  options: ExtractTableDataOptions & { format: "array"; transformCell?: undefined },
+): Promise<string[][]>;
+export async function extractTableData(
+  tableLocator: Locator,
+  options: ExtractTableDataOptions & { format: "array" },
+): Promise<unknown[][]>;
+export async function extractTableData(
+  tableLocator: Locator,
+  options?: ExtractTableDataOptions & { format?: "object"; transformCell?: undefined },
+): Promise<Record<string, string>[]>;
+export async function extractTableData(
+  tableLocator: Locator,
+  options: ExtractTableDataOptions & { format?: "object" },
+): Promise<Record<string, unknown>[]>;
+export async function extractTableData(
+  tableLocator: Locator,
+  options?: ExtractTableDataOptions,
+): Promise<unknown[][] | Record<string, unknown>[]>;
+export async function extractTableData(
+  tableLocator: Locator,
+  options?: ExtractTableDataOptions,
+): Promise<unknown[][] | Record<string, unknown>[]> {
   const hasHeaders = options?.hasHeaders ?? options?.includeHeaders ?? true;
   const format = options?.format ?? "object";
   const rowSelector = options?.rowSelector || "tr";

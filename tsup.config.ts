@@ -24,6 +24,7 @@ export default defineConfig({
     "src/performance.ts",
     "src/components.ts",
     "src/locator-decorator.ts",
+    "src/config.ts",
   ],
   format: ["esm", "cjs"],
   // Declarations come from `tsc` (npm run build:types), which is what the

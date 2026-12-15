@@ -53,8 +53,14 @@ const buttonData = await extractElementData(page.locator('#submit'), {
   includeStyles: ['color', 'background-color']
 });
 
-// Result: { text: 'Submit', id: 'submit', class: 'btn primary', ... }
+// Result: { text: 'Submit', id: 'submit', class: 'btn primary', disabled: null,
+//           style_color: 'rgb(255, 255, 255)', 'style_background-color': 'rgb(0, 0, 255)' }
+
+// 0.2.0: every computed CSS property, under `computedStyles`
+const { computedStyles } = await extractElementData(page.locator('#submit'), { includeComputedStyles: true });
 ```
+
+Attributes are top-level keys and styles are flat `style_<property>` keys. The `ElementData` type describes this shape; its `attributes` and `styles` keys were never returned and are deprecated.
 
 ## Element State Checks
 
@@ -65,12 +71,17 @@ if (canSubmit) {
   await page.locator('#submit-button').click();
 }
 
-// Wait for element with retry logic
+// Deprecated: wait for element with retry logic
 await waitForVisibleWithRetry(page.locator('.dynamic-content'), {
   timeout: 30000,
   retries: 5
 });
+
+// Use instead: the web-first assertion retries until the timeout
+await expect(page.locator('.dynamic-content')).toBeVisible({ timeout: 30000 });
 ```
+
+`waitForVisibleWithRetry` is deprecated since 0.2.0 (it still works). Its default `timeout` is the library default timeout, 30000 ms unless you change it with `configureTools({ defaultTimeout })`.
 
 ## Scrolling Utilities
 
@@ -82,6 +93,8 @@ await scrollToElement(page.locator('#footer'), {
   offset: { y: -100 } // 100px above the element
 });
 ```
+
+`behavior` is `'smooth'` (default), `'instant'`, or `'auto'` (0.2.0; follows the page's CSS `scroll-behavior`). With `'smooth'` and `'auto'` the call waits until scrolling has settled. The options type is exported as `ScrollOptions`.
 
 ## Best Practices
 

@@ -1,4 +1,6 @@
 import type { Locator } from "@playwright/test";
+import { getDefaultTimeout } from "./config";
+import type { ElementDataOptions, ScrollOptions } from "./types";
 
 /**
  * Wait for multiple elements to be visible simultaneously using Promise.all.
@@ -144,9 +146,13 @@ export async function isElementEnabled(locator: Locator, options?: { timeout?: n
  * @param locator - The Playwright locator to wait for
  * @param options - Optional configuration object
  * @param options.timeout - Maximum total time to wait, including the pauses between attempts
- *   (in milliseconds, default 30000, capped at 300000). `0` checks once, immediately.
+ *   (in milliseconds, capped at 300000). `0` checks once, immediately. Default: the library default
+ *   timeout, 30000 unless changed with `configureTools({ defaultTimeout })`.
  * @param options.retries - Number of retry attempts (default: 3)
  * @returns Promise that resolves when element is visible
+ *
+ * @deprecated Playwright's web-first assertion already retries until the timeout, without the
+ *   backoff pauses. Use `await expect(locator).toBeVisible({ timeout })` instead.
  *
  * @example
  * ```typescript
@@ -159,7 +165,7 @@ export async function isElementEnabled(locator: Locator, options?: { timeout?: n
 export async function waitForVisibleWithRetry(locator: Locator, options?: { timeout?: number; retries?: number }) {
   // Validate and sanitize options to prevent infinite loops
   const maxRetries = Math.max(0, Math.min(options?.retries ?? 3, 20)); // Cap at 20 retries
-  const totalTimeout = Math.max(0, Math.min(options?.timeout ?? 30000, 300000)); // Cap at 5 minutes
+  const totalTimeout = Math.max(0, Math.min(options?.timeout ?? getDefaultTimeout(), 300000)); // Cap at 5 minutes
 
   // timeout: 0 means "check right now". (Passing 0 to waitFor would mean "wait forever".)
   if (totalTimeout === 0) {
@@ -205,8 +211,10 @@ export async function waitForVisibleWithRetry(locator: Locator, options?: { time
  * @param options - Optional configuration object
  * @param options.attributes - Array of attribute names to extract
  * @param options.includeText - Whether to include text content (default: true)
- * @param options.includeStyles - Array of CSS properties to extract
- * @returns Promise that resolves to an object containing the extracted data
+ * @param options.includeStyles - Array of CSS properties to extract; each one becomes a `style_<property>` key
+ * @param options.includeComputedStyles - Add `computedStyles`, an object with every computed CSS property
+ *   of the element (default: false)
+ * @returns Promise that resolves to an object containing the extracted data (see `ElementData`)
  *
  * @example
  * ```typescript
@@ -214,17 +222,11 @@ export async function waitForVisibleWithRetry(locator: Locator, options?: { time
  *   attributes: ['id', 'class', 'disabled'],
  *   includeStyles: ['color', 'background-color']
  * });
- * // Returns: { text: 'Click me', id: 'btn-1', class: 'primary', disabled: null, ... }
+ * // Returns: { text: 'Click me', id: 'btn-1', class: 'primary', disabled: null,
+ * //            style_color: 'rgb(0, 0, 0)', 'style_background-color': 'rgb(255, 255, 255)' }
  * ```
  */
-export async function extractElementData(
-  locator: Locator,
-  options?: {
-    attributes?: string[];
-    includeText?: boolean;
-    includeStyles?: string[];
-  },
-) {
+export async function extractElementData(locator: Locator, options?: ElementDataOptions) {
   const data: Record<string, any> = {};
   const promises: Promise<void>[] = [];
 
@@ -263,6 +265,24 @@ export async function extractElementData(
     });
   }
 
+  if (options?.includeComputedStyles) {
+    promises.push(
+      locator
+        .evaluate((el) => {
+          const computed = window.getComputedStyle(el);
+          const all: Record<string, string> = {};
+          for (let i = 0; i < computed.length; i++) {
+            const property = computed.item(i);
+            all[property] = computed.getPropertyValue(property);
+          }
+          return all;
+        })
+        .then((value) => {
+          data.computedStyles = value;
+        }),
+    );
+  }
+
   await Promise.all(promises);
   return data;
 }
@@ -273,7 +293,8 @@ export async function extractElementData(
  *
  * @param locator - The element to scroll to
  * @param options - Optional configuration object
- * @param options.behavior - Scroll behavior ('smooth' or 'instant')
+ * @param options.behavior - Scroll behavior: 'smooth' (default), 'instant', or 'auto' (follows the page's
+ *   CSS `scroll-behavior`). For 'smooth' and 'auto' the call waits until scrolling has settled.
  * @param options.block - Vertical alignment ('start', 'center', 'end', 'nearest')
  * @param options.inline - Horizontal alignment ('start', 'center', 'end', 'nearest')
  * @param options.offset - Additional offset after scrolling (in pixels)
@@ -288,15 +309,7 @@ export async function extractElementData(
  * });
  * ```
  */
-export async function scrollToElement(
-  locator: Locator,
-  options?: {
-    behavior?: "smooth" | "instant";
-    block?: "start" | "center" | "end" | "nearest";
-    inline?: "start" | "center" | "end" | "nearest";
-    offset?: { x?: number; y?: number };
-  },
-) {
+export async function scrollToElement(locator: Locator, options?: ScrollOptions) {
   const behavior = options?.behavior || "smooth";
   const block = options?.block || "start";
   const inline = options?.inline || "nearest";
@@ -313,7 +326,8 @@ export async function scrollToElement(
 
       // Wait for a smooth scroll to finish: the element has not moved for several frames
       // (this also covers scrolling inside nested containers). Capped so it cannot hang.
-      if (scrollOptions.behavior === "smooth") {
+      // "auto" may animate too, when the page sets CSS `scroll-behavior: smooth`.
+      if (scrollOptions.behavior === "smooth" || scrollOptions.behavior === "auto") {
         await new Promise<void>((resolve) => {
           const startedAt = performance.now();
           const cap = setTimeout(resolve, 3000);

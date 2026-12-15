@@ -14,6 +14,39 @@ As test suites grow, organizing and managing tests becomes challenging. This mod
 - **Environment Detection** - Adapt tests to different environments
 - **Test Helpers** - Common test setup and teardown utilities
 
+## `testDispatcher`
+
+`testDispatcher` selects entries of a data-driven test list by their `skip` and `runOnly` flags:
+
+- If any entry has `runOnly: true`, only those entries are returned. Their `skip` flag is not checked.
+- Otherwise, every entry except those with `skip: true` is returned.
+
+```typescript
+import { test } from "@playwright/test";
+import { testDispatcher } from "playwright-tools";
+
+const cases = [
+  { name: "admin login", user: "admin" },
+  { name: "guest login", user: "guest", skip: true },
+  { name: "editor login", user: "editor", runOnly: true },
+];
+
+// 0.2.0: fail on CI when a runOnly was left in, like Playwright's forbidOnly
+for (const c of testDispatcher(cases, { forbidRunOnly: !!process.env.CI })) {
+  test(c.name, async ({ page }) => {
+    // ...
+  });
+}
+```
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `shouldThrow` | `false` | Throw on `null`, `undefined` or a non-array instead of returning `[]` |
+| `customFilter` | — | Extra filter applied to the selected entries |
+| `forbidRunOnly` | `false` | *(0.2.0)* Throw when any entry has `runOnly: true` |
+
+The entry type defaults to `TestConfig` (`{ skip?, runOnly?, [key]: any }`).
+
 ## Basic Usage
 
 ```typescript

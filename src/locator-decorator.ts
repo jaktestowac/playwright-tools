@@ -12,18 +12,38 @@ import { checkAccessibility } from "./accessibility";
 import { handleFileUpload } from "./advanced-interactions";
 import { pressKeyCombo } from "./advanced-interactions";
 import { dragAndDrop } from "./advanced-interactions";
+import { getDefaultTimeout } from "./config";
 
 // Type for custom method extensions
-export type CustomLocatorMethod = (this: EnhancedLocator, ...args: any[]) => any;
+export type CustomLocatorMethod<TCustom extends object = Record<string, any>> = (
+  this: EnhancedLocator<TCustom>,
+  ...args: any[]
+) => any;
 
-// Interface for the enhanced locator
-export interface EnhancedLocator extends Locator {
+/**
+ * The methods `createEnhancedLocator` adds, without the `[key: string]: any` index signature
+ * of {@link EnhancedLocator}. Combine it with your custom methods for strict typing:
+ * see {@link TypedEnhancedLocator}.
+ */
+export interface EnhancedLocatorMethods extends Locator {
   // Enhanced interaction methods
   safeClick(options?: SafeInteractionOptions): Promise<boolean>;
   safeFill(text: string, options?: SafeInteractionOptions): Promise<boolean>;
 
   // Enhanced query methods
-  isEnabled(): Promise<boolean>;
+  /**
+   * @deprecated Shadows the native `Locator.isEnabled()` with different semantics: it waits
+   * up to 5000 ms for the element to be visible and returns false (never throws) when it is
+   * hidden, missing or disabled. Use `isEnabledAndVisible()` for that, or
+   * `getOriginalLocator(locator).isEnabled()` for the native check, instead.
+   * `options.timeout` is forwarded when given.
+   */
+  isEnabled(options?: { timeout?: number }): Promise<boolean>;
+  /**
+   * True when the element becomes visible within `options.timeout` (default 5000 ms; 0 checks
+   * right now) and is enabled. Returns false instead of throwing.
+   */
+  isEnabledAndVisible(options?: { timeout?: number }): Promise<boolean>;
   waitForVisibleWithRetry(options?: { retries?: number; timeout?: number }): Promise<void>;
   extractData(options?: ElementDataOptions): Promise<ElementData>;
   checkAccessibility(options?: AccessibilityOptions): Promise<AccessibilityData>;
@@ -55,14 +75,66 @@ export interface EnhancedLocator extends Locator {
   getDescription(): Promise<string>;
   /**
    * Waits until the element is visible and enabled (not `disabled`, not inside a disabled
-   * fieldset or `[aria-disabled="true"]`). Default timeout 30000 ms; 0 waits without limit.
+   * fieldset or `[aria-disabled="true"]`). Default timeout: the library default
+   * (30000 ms unless changed with `configureTools`); 0 waits without limit.
    */
   waitForEnabled(timeout?: number): Promise<void>;
   /** Waits until the element is visible and disabled; see `waitForEnabled` for what counts. */
   waitForDisabled(timeout?: number): Promise<void>;
+}
 
+/**
+ * The locator returned by `createEnhancedLocator`. The `[key: string]: any` index signature
+ * lets you call custom methods without declaring them.
+ *
+ * `TCustom` is accepted so code can name the custom methods it expects; the index signature
+ * stays (an interface cannot drop it based on a type parameter). For a type that checks your
+ * custom methods strictly, use {@link TypedEnhancedLocator}.
+ */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+export interface EnhancedLocator<TCustom extends object = Record<string, any>> extends EnhancedLocatorMethods {
   // Custom method support
   [key: string]: any;
+}
+
+/**
+ * An enhanced locator typed with your own custom methods and no index signature, so a typo in
+ * a method name is a compile error.
+ *
+ * @example
+ * ```typescript
+ * type WithHighlight = { highlight(): Promise<void> };
+ * const button = createEnhancedLocator(page.getByRole("button"), {
+ *   customMethods: { async highlight() { ... } },
+ * }) as TypedEnhancedLocator<WithHighlight>;
+ * await button.highlight();
+ * ```
+ */
+export type TypedEnhancedLocator<TCustom extends object = object> = EnhancedLocatorMethods & TCustom;
+
+/**
+ * A `Page` whose locator factories return enhanced locators: the shape `extendPage` returns.
+ * `extendPage` returns `any` by default (as in 0.1.x); opt into this type with
+ * `extendPage<EnhancedPage>(page, config)`.
+ */
+export interface EnhancedPage extends Page {
+  locator(...args: Parameters<Page["locator"]>): EnhancedLocator;
+  getByRole(...args: Parameters<Page["getByRole"]>): EnhancedLocator;
+  getByText(...args: Parameters<Page["getByText"]>): EnhancedLocator;
+  getByLabel(...args: Parameters<Page["getByLabel"]>): EnhancedLocator;
+  getByTestId(...args: Parameters<Page["getByTestId"]>): EnhancedLocator;
+  getByPlaceholder(...args: Parameters<Page["getByPlaceholder"]>): EnhancedLocator;
+  getByTitle(...args: Parameters<Page["getByTitle"]>): EnhancedLocator;
+}
+
+// Every enhanced locator is recorded with the locator it wraps. The map lives on globalThis
+// under a registered symbol so the separately bundled entry points share it.
+const ORIGINALS_KEY = Symbol.for("playwright-tools.enhancedLocatorOriginals");
+
+function originals(): WeakMap<object, Locator> {
+  const g = globalThis as typeof globalThis & { [ORIGINALS_KEY]?: WeakMap<object, Locator> };
+  if (!g[ORIGINALS_KEY]) g[ORIGINALS_KEY] = new WeakMap();
+  return g[ORIGINALS_KEY] as WeakMap<object, Locator>;
 }
 
 // Configuration for the locator decorator
@@ -90,7 +162,7 @@ export interface LocatorDecoratorConfig {
  * single call cannot be used to wait for a state such as "enabled".
  */
 async function pollUntil(check: () => Promise<unknown>, timeout: number | undefined, state: string): Promise<void> {
-  const limit = timeout ?? 30000;
+  const limit = timeout ?? getDefaultTimeout();
   const deadline = Date.now() + limit;
   for (;;) {
     if (await check()) return;
@@ -112,7 +184,9 @@ const STATE_CHECK_TIMEOUT = 1000;
  * own "waiting for element to be enabled/disabled" error.
  */
 async function waitForDisabledState(locator: Locator, wantDisabled: boolean, timeout: number | undefined) {
-  const limit = timeout ?? 30000;
+  // Resolved once here and passed on, so the deadline below and pollUntil's agree.
+  timeout = timeout ?? getDefaultTimeout();
+  const limit = timeout;
   const deadline = Date.now() + limit;
   await pollUntil(
     async () => {
@@ -190,11 +264,15 @@ const DEFAULT_CONFIG: Required<LocatorDecoratorConfig> = {
  * });
  * ```
  */
-export function createEnhancedLocator(locator: Locator, config: LocatorDecoratorConfig = {}): EnhancedLocator {
+export function createEnhancedLocator<TCustom extends object = Record<string, any>>(
+  locator: Locator,
+  config: LocatorDecoratorConfig = {},
+): EnhancedLocator<TCustom> {
   const finalConfig = { ...DEFAULT_CONFIG, ...config };
 
   // Create enhanced locator by extending the original
-  const enhancedLocator = Object.create(locator) as EnhancedLocator;
+  const enhancedLocator = Object.create(locator) as EnhancedLocator<TCustom>;
+  originals().set(enhancedLocator, locator);
 
   // Helper function to get page from locator
   const getPage = () => {
@@ -234,8 +312,17 @@ export function createEnhancedLocator(locator: Locator, config: LocatorDecorator
     };
 
     // Enhanced query methods
-    enhancedLocator.isEnabled = async (): Promise<boolean> => {
-      return isElementEnabled(locator);
+    enhancedLocator.isEnabled = async (options?: { timeout?: number }): Promise<boolean> => {
+      // Without a timeout, call exactly as 0.1.x did (isElementEnabled's own 5000 ms default).
+      return options?.timeout !== undefined
+        ? isElementEnabled(locator, { timeout: options.timeout })
+        : isElementEnabled(locator);
+    };
+
+    enhancedLocator.isEnabledAndVisible = async (options?: { timeout?: number }): Promise<boolean> => {
+      return options?.timeout !== undefined
+        ? isElementEnabled(locator, { timeout: options.timeout })
+        : isElementEnabled(locator);
     };
 
     enhancedLocator.waitForVisibleWithRetry = async (options?: {
@@ -360,7 +447,7 @@ export function createEnhancedLocator(locator: Locator, config: LocatorDecorator
  * ```
  */
 export function createEnhancedLocatorFactory(config: LocatorDecoratorConfig) {
-  return (locator: Locator) => createEnhancedLocator(locator, config);
+  return (locator: Locator): EnhancedLocator => createEnhancedLocator(locator, config);
 }
 
 /**
@@ -388,9 +475,12 @@ export function createEnhancedLocatorFactory(config: LocatorDecoratorConfig) {
  * const button = enhancedPage.locator('button');
  * await button.waitForAnimation();
  * await button.safeClick();
+ *
+ * // Typed: opt into the EnhancedPage type (the default return type is `any`)
+ * const typedPage = extendPage<EnhancedPage>(page);
  * ```
  */
-export function extendPage(page: Page, config: LocatorDecoratorConfig = {}) {
+export function extendPage<P = any>(page: Page, config: LocatorDecoratorConfig = {}): P {
   const enhancedPage = Object.create(page);
 
   // Add enhanced locator creation methods
@@ -432,7 +522,11 @@ export function extendPage(page: Page, config: LocatorDecoratorConfig = {}) {
  * @returns True if the locator is enhanced
  */
 export function isEnhancedLocator(locator: any): locator is EnhancedLocator {
-  return locator != null && typeof locator.safeClick === "function";
+  if (locator == null) return false;
+  // Any locator made by createEnhancedLocator, including with enableEnhancedMethods: false.
+  if (typeof locator === "object" && originals().has(locator)) return true;
+  // Fallback for objects not made here (e.g. by another copy of the library).
+  return typeof locator.safeClick === "function";
 }
 
 /**
@@ -445,6 +539,19 @@ export function getOriginalLocator(enhancedLocator: EnhancedLocator): Locator {
   // Safety check: maximum iterations to prevent infinite loops
   const MAX_ITERATIONS = 100;
   let iterationCount = 0;
+
+  // Locators made by createEnhancedLocator are recorded with the locator they wrap;
+  // unwrap repeatedly so an enhanced locator of an enhanced locator gives the plain one.
+  const recorded = originals();
+  if (enhancedLocator !== null && typeof enhancedLocator === "object" && recorded.has(enhancedLocator)) {
+    let unwrapped: Locator = enhancedLocator;
+    while (recorded.has(unwrapped) && iterationCount < MAX_ITERATIONS) {
+      iterationCount++;
+      unwrapped = recorded.get(unwrapped) as Locator;
+    }
+    return unwrapped;
+  }
+  iterationCount = 0;
 
   // Find the original locator in the prototype chain
   let current = enhancedLocator;

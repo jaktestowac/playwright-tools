@@ -73,6 +73,18 @@ import { retryAction } from "playwright-tools/retry";
 import * as pwUtils from "playwright-tools";
 ```
 
+### Default Timeout
+
+Helpers that wait use 30 seconds when a call passes no `timeout`. To change that for every helper, call `configureTools` where each worker loads it, for example in a fixture file or at the top of a spec:
+
+```typescript
+import { configureTools } from "playwright-tools";
+
+configureTools({ defaultTimeout: 10_000 });
+```
+
+An explicit `timeout` on a call still wins. `resetToolsConfig()` restores the defaults. The setting is shared by the package root and every subpath import.
+
 ---
 
 ## 📚 Documentation

@@ -18,8 +18,10 @@ import { waitForNetworkRequest } from "./network";
 import { handleDialog } from "./dialogs";
 import { extractTableData } from "./tables";
 import { pressKeyCombo, dragAndDrop, handleFileUpload } from "./advanced-interactions";
+import { getDefaultTimeout } from "./config";
 import { FormField, PageObjectOptions } from "./types";
 
+/** The object returned by {@link createPageObject}. Use it to type variables and parameters. */
 export type PageObject = ReturnType<typeof createPageObject>;
 
 export interface WithComponentsOptions {
@@ -37,9 +39,63 @@ export interface BulkElementOperation {
   timeout?: number;
 }
 
+/** Options for the page object's `cleanup()`. Without them, `cleanup()` behaves as in 0.1.x. */
+export interface PageObjectCleanupOptions {
+  /**
+   * Clear `localStorage`. Default: true only when `options.baseUrl` was passed to
+   * `createPageObject` (the 0.1.x behaviour).
+   */
+  clearStorage?: boolean;
+  /** Wait for the `networkidle` load state first. Default: true. */
+  waitForNetworkIdle?: boolean;
+}
+
+/** Options accepted by the page object's `navigate()` and `measureNavigate()`. */
+export interface PageObjectNavigateOptions {
+  waitUntil?: "load" | "domcontentloaded" | "networkidle";
+  expectedUrlPattern?: RegExp;
+  timeout?: number;
+}
+
+/**
+ * The page object's `getBy*` locator factories. Each has a signature typed like the
+ * matching `Page` method (for autocompletion), followed by the 0.1.x loose signature.
+ */
+export interface PageObjectLocatorFactories {
+  getByRole(...args: Parameters<Page["getByRole"]>): Locator;
+  getByRole(role: any, options?: any): Locator;
+  getByText(...args: Parameters<Page["getByText"]>): Locator;
+  getByText(text: string | RegExp, options?: any): Locator;
+  getByLabel(...args: Parameters<Page["getByLabel"]>): Locator;
+  getByLabel(text: string | RegExp, options?: any): Locator;
+  getByPlaceholder(...args: Parameters<Page["getByPlaceholder"]>): Locator;
+  getByPlaceholder(text: string | RegExp, options?: any): Locator;
+  getByAltText(...args: Parameters<Page["getByAltText"]>): Locator;
+  getByAltText(text: string | RegExp, options?: any): Locator;
+  getByTitle(...args: Parameters<Page["getByTitle"]>): Locator;
+  getByTitle(text: string | RegExp, options?: any): Locator;
+}
+
+/**
+ * Picks the object a page-object method should call other methods on: `this` when the
+ * method was called on an object (so a method replaced on that object is used), otherwise
+ * the page object itself (the method was destructured or passed as a callback).
+ */
+function receiver<T>(ctx: T, holder: { self?: unknown }): T {
+  if (ctx !== null && typeof ctx === "object" && (ctx as unknown) !== globalThis) return ctx;
+  return holder.self as T;
+}
+
 /**
  * Create an enhanced page object with comprehensive functionality.
  * Provides a rich set of utilities for page interactions, testing, and automation.
+ *
+ * Methods can be destructured (`const { reload } = loginPage`). Methods that call other
+ * methods (e.g. `reload` calls `waitForReady`) call them through the page object, so a
+ * method you replace (directly or with `extend`) is used by the others too.
+ *
+ * Timeouts default to `options.defaultTimeout`, else to the library default set with
+ * `configureTools({ defaultTimeout })` (30000 ms unless changed), read on every call.
  *
  * @param page - The Playwright page instance
  * @param baseUrl - Base URL for the page
@@ -63,70 +119,155 @@ export interface BulkElementOperation {
  * ```
  */
 export function createPageObject(page: Page, baseUrl: string, options: PageObjectOptions = {}) {
-  const defaultTimeout = options.defaultTimeout ?? 30000;
+  const ownDefaultTimeout = options.defaultTimeout;
+  /** The page object's default timeout, read at call time so `configureTools` applies. */
+  const defaultTimeout = () => ownDefaultTimeout ?? getDefaultTimeout();
   const enablePerformanceMonitoring = options.enablePerformanceMonitoring || false;
   const enableAccessibilityChecks = options.enableAccessibilityChecks || false;
+  const holder: { self?: unknown } = {};
 
-  return {
+  const runNavigate = (navOptions?: PageObjectNavigateOptions) =>
+    safeNavigate(page, baseUrl, {
+      ...navOptions,
+      timeout: navOptions?.timeout ?? defaultTimeout(),
+    });
+
+  function getByRole(...args: Parameters<Page["getByRole"]>): Locator;
+  function getByRole(role: any, options?: any): Locator;
+  function getByRole(role: any, options?: any): Locator {
+    return page.getByRole(role, options);
+  }
+
+  function getByText(...args: Parameters<Page["getByText"]>): Locator;
+  function getByText(text: string | RegExp, options?: any): Locator;
+  function getByText(text: string | RegExp, options?: any): Locator {
+    return page.getByText(text, options);
+  }
+
+  function getByLabel(...args: Parameters<Page["getByLabel"]>): Locator;
+  function getByLabel(text: string | RegExp, options?: any): Locator;
+  function getByLabel(text: string | RegExp, options?: any): Locator {
+    return page.getByLabel(text, options);
+  }
+
+  function getByPlaceholder(...args: Parameters<Page["getByPlaceholder"]>): Locator;
+  function getByPlaceholder(text: string | RegExp, options?: any): Locator;
+  function getByPlaceholder(text: string | RegExp, options?: any): Locator {
+    return page.getByPlaceholder(text, options);
+  }
+
+  function getByAltText(...args: Parameters<Page["getByAltText"]>): Locator;
+  function getByAltText(text: string | RegExp, options?: any): Locator;
+  function getByAltText(text: string | RegExp, options?: any): Locator {
+    return page.getByAltText(text, options);
+  }
+
+  function getByTitle(...args: Parameters<Page["getByTitle"]>): Locator;
+  function getByTitle(text: string | RegExp, options?: any): Locator;
+  function getByTitle(text: string | RegExp, options?: any): Locator {
+    return page.getByTitle(text, options);
+  }
+
+  const locatorFactories: PageObjectLocatorFactories = {
+    getByRole,
+    getByText,
+    getByLabel,
+    getByPlaceholder,
+    getByAltText,
+    getByTitle,
+  };
+
+  const pageObject = {
     page,
     baseUrl,
     options,
 
     // Core Navigation Methods
+    /**
+     * Navigates to `baseUrl`. Returns `{ result, duration, name }` when the page object was
+     * created with `enablePerformanceMonitoring: true`, otherwise nothing.
+     * Use `measureNavigate()` when you always want the measured shape.
+     */
     async navigate(navOptions?: {
       waitUntil?: "load" | "domcontentloaded" | "networkidle";
       expectedUrlPattern?: RegExp;
       timeout?: number;
     }) {
-      const operation = () =>
-        safeNavigate(page, baseUrl, {
-          ...navOptions,
-          timeout: navOptions?.timeout ?? defaultTimeout,
-        });
-
-      return enablePerformanceMonitoring ? measureTime(operation, `navigate-${baseUrl}`) : operation();
+      return enablePerformanceMonitoring
+        ? measureTime(() => runNavigate(navOptions), `navigate-${baseUrl}`)
+        : runNavigate(navOptions);
     },
 
-    async waitForReady(timeout = defaultTimeout) {
+    /**
+     * Navigates to `baseUrl` and always returns `{ result, duration, name }`,
+     * whatever `enablePerformanceMonitoring` is set to.
+     */
+    async measureNavigate(navOptions?: PageObjectNavigateOptions) {
+      return measureTime(() => runNavigate(navOptions), `navigate-${baseUrl}`);
+    },
+
+    async waitForReady(timeout: number = defaultTimeout()) {
       await waitForPageIdle(page, { timeout });
     },
 
     async reload(options?: { waitUntil?: "load" | "domcontentloaded" | "networkidle" }) {
+      const po = receiver(this, holder);
       await page.reload(options);
-      await this.waitForReady();
+      await po.waitForReady();
     },
 
     async goBack() {
+      const po = receiver(this, holder);
       await page.goBack();
-      await this.waitForReady();
+      await po.waitForReady();
     },
 
     async goForward() {
+      const po = receiver(this, holder);
       await page.goForward();
-      await this.waitForReady();
+      await po.waitForReady();
     },
 
     // Enhanced Element Interactions
-    async safeClick(locator: Locator, clickOptions?: { timeout?: number; retries?: number }) {
-      const operation = () => safeClick(locator, { timeout: clickOptions?.timeout ?? defaultTimeout });
+    /**
+     * Clicks with {@link safeClick}. Accepts all of its options (`force`, `catchErrors`,
+     * `onError`, ...) plus `retries`. With `catchErrors: true` a failed click returns false
+     * and is not retried.
+     */
+    async safeClick(
+      locator: Locator,
+      clickOptions?: NonNullable<Parameters<typeof safeClick>[1]> & { retries?: number },
+    ) {
+      const { retries, ...rest } = clickOptions ?? {};
+      const operation = () => safeClick(locator, { ...rest, timeout: rest.timeout ?? defaultTimeout() });
 
-      if (clickOptions?.retries) {
-        return retryAction(operation, { maxRetries: clickOptions.retries });
+      if (retries) {
+        return retryAction(operation, { maxRetries: retries });
       }
       return operation();
     },
 
-    async safeFill(locator: Locator, text: string, fillOptions?: { timeout?: number; retries?: number }) {
-      const operation = () => safeFill(locator, text, { timeout: fillOptions?.timeout ?? defaultTimeout });
+    /**
+     * Fills with {@link safeFill}. Accepts all of its options (`force`, `catchErrors`,
+     * `onError`, ...) plus `retries`. With `catchErrors: true` a failed fill returns false
+     * and is not retried.
+     */
+    async safeFill(
+      locator: Locator,
+      text: string,
+      fillOptions?: NonNullable<Parameters<typeof safeFill>[2]> & { retries?: number },
+    ) {
+      const { retries, ...rest } = fillOptions ?? {};
+      const operation = () => safeFill(locator, text, { ...rest, timeout: rest.timeout ?? defaultTimeout() });
 
-      if (fillOptions?.retries) {
-        return retryAction(operation, { maxRetries: fillOptions.retries });
+      if (retries) {
+        return retryAction(operation, { maxRetries: retries });
       }
       return operation();
     },
 
     async fillForm(formFields: FormField[], formOptions?: { timeout?: number; validateAfterFill?: boolean }) {
-      await fillForm(formFields, { timeout: formOptions?.timeout ?? defaultTimeout });
+      await fillForm(formFields, { timeout: formOptions?.timeout ?? defaultTimeout() });
 
       if (formOptions?.validateAfterFill) {
         // Validate all fields were filled correctly
@@ -140,7 +281,7 @@ export function createPageObject(page: Page, baseUrl: string, options: PageObjec
     },
 
     // Bulk Element Operations
-    async waitForElements(locators: Locator[], timeout = defaultTimeout) {
+    async waitForElements(locators: Locator[], timeout: number = defaultTimeout()) {
       return waitForElements(locators, { timeout });
     },
 
@@ -152,12 +293,12 @@ export function createPageObject(page: Page, baseUrl: string, options: PageObjec
       return getAttributesFromElements(locators, attributeName);
     },
 
-    async checkElementsExistence(locators: Locator[], timeout = defaultTimeout) {
+    async checkElementsExistence(locators: Locator[], timeout: number = defaultTimeout()) {
       const checks = locators.map((locator) => elementExists(locator, { timeout }));
       return Promise.all(checks);
     },
 
-    async validateElementsEnabled(locators: Locator[], timeout = defaultTimeout) {
+    async validateElementsEnabled(locators: Locator[], timeout: number = defaultTimeout()) {
       const checks = locators.map((locator) => isElementEnabled(locator, { timeout }));
       return Promise.all(checks);
     },
@@ -221,8 +362,10 @@ export function createPageObject(page: Page, baseUrl: string, options: PageObjec
     },
 
     // Performance Monitoring
+    /** Measures `navigate()` (called through the page object, so a replaced `navigate` is measured). */
     async measurePageLoad() {
-      return measureTime(() => this.navigate(), `page-load-${baseUrl}`);
+      const po = receiver(this, holder);
+      return measureTime(() => po.navigate(), `page-load-${baseUrl}`);
     },
 
     async measureOperation<T>(operation: () => Promise<T>, operationName: string) {
@@ -266,11 +409,11 @@ export function createPageObject(page: Page, baseUrl: string, options: PageObjec
     },
 
     // Element Queries and Validation
-    async elementExists(locator: Locator, timeout = defaultTimeout) {
+    async elementExists(locator: Locator, timeout: number = defaultTimeout()) {
       return elementExists(locator, { timeout });
     },
 
-    async isElementEnabled(locator: Locator, timeout = defaultTimeout) {
+    async isElementEnabled(locator: Locator, timeout: number = defaultTimeout()) {
       return isElementEnabled(locator, { timeout });
     },
 
@@ -285,11 +428,11 @@ export function createPageObject(page: Page, baseUrl: string, options: PageObjec
       return extractElementData(locator, extractOptions);
     },
 
-    async waitForTextInElements(locators: Locator[], text: string, timeout = defaultTimeout) {
+    async waitForTextInElements(locators: Locator[], text: string, timeout: number = defaultTimeout()) {
       return waitForTextInAnyElement(locators, text, { timeout });
     },
 
-    async waitForAnyCondition(conditions: (() => Promise<void>)[], timeout = defaultTimeout) {
+    async waitForAnyCondition(conditions: (() => Promise<void>)[], timeout: number = defaultTimeout()) {
       return waitForAnyCondition(conditions, { timeout });
     },
 
@@ -353,17 +496,14 @@ export function createPageObject(page: Page, baseUrl: string, options: PageObjec
     },
 
     // Network and API Monitoring
+    /** Waits for a request with {@link waitForNetworkRequest}; `urlPattern` may be a string or a RegExp. */
     async waitForNetworkRequest(
-      urlPattern: string,
-      requestOptions?: {
-        method?: string;
-        status?: number;
-        timeout?: number;
-      },
+      urlPattern: Parameters<typeof waitForNetworkRequest>[1],
+      requestOptions?: Parameters<typeof waitForNetworkRequest>[2],
     ) {
       return waitForNetworkRequest(page, urlPattern, {
         ...requestOptions,
-        timeout: requestOptions?.timeout ?? defaultTimeout,
+        timeout: requestOptions?.timeout ?? defaultTimeout(),
       });
     },
 
@@ -389,13 +529,11 @@ export function createPageObject(page: Page, baseUrl: string, options: PageObjec
     },
 
     // Dialog Handling
-    async handleDialog(
-      action: () => Promise<void>,
-      dialogOptions?: {
-        accept?: boolean;
-        expectedMessage?: RegExp;
-      },
-    ) {
+    /**
+     * Runs `action` and answers the dialog it opens, with {@link handleDialog}. Accepts all of
+     * its options (`promptText`, `timeout`, `requireDialog`, `expectedMessage` as string or RegExp).
+     */
+    async handleDialog(action: () => Promise<void>, dialogOptions?: Parameters<typeof handleDialog>[2]) {
       return handleDialog(page, action, dialogOptions);
     },
 
@@ -422,11 +560,16 @@ export function createPageObject(page: Page, baseUrl: string, options: PageObjec
     },
 
     async refresh() {
+      const po = receiver(this, holder);
       await page.reload();
-      await this.waitForReady();
+      await po.waitForReady();
     },
 
-    async waitForSelector(selector: string, timeout = defaultTimeout) {
+    /**
+     * @deprecated Returns an ElementHandle, which Playwright discourages. Use
+     * `locator(selector).waitFor({ timeout })` instead.
+     */
+    async waitForSelector(selector: string, timeout: number = defaultTimeout()) {
       return page.waitForSelector(selector, { timeout });
     },
 
@@ -455,45 +598,35 @@ export function createPageObject(page: Page, baseUrl: string, options: PageObjec
       return page.locator(selector);
     },
 
-    getByRole(role: any, options?: any) {
-      return page.getByRole(role, options);
-    },
-
-    getByText(text: string | RegExp, options?: any) {
-      return page.getByText(text, options);
-    },
-
-    getByLabel(text: string | RegExp, options?: any) {
-      return page.getByLabel(text, options);
-    },
+    ...locatorFactories,
 
     getByTestId(testId: string) {
       return page.getByTestId(testId);
     },
 
-    getByPlaceholder(text: string | RegExp, options?: any) {
-      return page.getByPlaceholder(text, options);
-    },
-
-    getByAltText(text: string | RegExp, options?: any) {
-      return page.getByAltText(text, options);
-    },
-
-    getByTitle(text: string | RegExp, options?: any) {
-      return page.getByTitle(text, options);
-    },
-
     // Advanced Locator Methods
+    /**
+     * @deprecated Matches every `:first-child` element in the document, not the first match of
+     * a locator. Use `locator.first()` instead.
+     */
     first() {
-      return this.locator(":first-child");
+      return receiver(this, holder).locator(":first-child");
     },
 
+    /**
+     * @deprecated Matches every `:last-child` element in the document, not the last match of
+     * a locator. Use `locator.last()` instead.
+     */
     last() {
-      return this.locator(":last-child");
+      return receiver(this, holder).locator(":last-child");
     },
 
+    /**
+     * @deprecated Matches every `:nth-child(index + 1)` element in the document, not the nth
+     * match of a locator. Use `locator.nth(index)` instead.
+     */
     nth(index: number) {
-      return this.locator(`:nth-child(${index + 1})`);
+      return receiver(this, holder).locator(`:nth-child(${index + 1})`);
     },
 
     // Error Handling and Retry
@@ -509,21 +642,33 @@ export function createPageObject(page: Page, baseUrl: string, options: PageObjec
     },
 
     // Cleanup and State Management
-    async cleanup() {
+    /**
+     * Waits for the network to go idle, then clears `localStorage` when `options.baseUrl`
+     * was given to `createPageObject`. Pass `cleanupOptions` to choose either step.
+     */
+    async cleanup(cleanupOptions?: PageObjectCleanupOptions) {
+      const po = receiver(this, holder);
+
       // Clear any pending operations
-      await page.waitForLoadState("networkidle");
+      if (cleanupOptions?.waitForNetworkIdle !== false) {
+        await page.waitForLoadState("networkidle");
+      }
 
       // Clear local storage if needed
-      if (options.baseUrl) {
-        await this.clearLocalStorage();
+      if (cleanupOptions?.clearStorage ?? Boolean(options.baseUrl)) {
+        await po.clearLocalStorage();
       }
     },
 
     // Custom Extensions (for inheritance)
+    /** Adds `extensions` to the page object (mutating it) and returns it. */
     extend<T>(extensions: T): typeof this & T {
-      return Object.assign(this, extensions);
+      return Object.assign(receiver(this, holder), extensions);
     },
   };
+
+  holder.self = pageObject;
+  return pageObject;
 }
 
 /**

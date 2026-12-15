@@ -17,30 +17,36 @@ Modern web applications are highly dynamic, with content loading asynchronously.
 ## Basic Usage
 
 ```typescript
-import { 
+import {
   waitForCondition,
   waitForStableContent,
   waitForElementsToStabilize,
-  pollUntil 
+  pollUntil,
 } from "playwright-tools/waiting";
 
 // Wait for a custom condition
-await waitForCondition(async () => {
-  const count = await page.locator('.item').count();
-  return count > 5;
-}, { timeout: 10000 });
+await waitForCondition(
+  async () => {
+    const count = await page.locator(".item").count();
+    return count > 5;
+  },
+  { timeout: 10000 },
+);
 
 // Wait for content to stop changing
-await waitForStableContent(page.locator('.dynamic-list'), {
+await waitForStableContent(page.locator(".dynamic-list"), {
   stableTime: 2000, // Wait 2 seconds without changes
-  timeout: 30000
+  timeout: 30000,
 });
 
 // Poll until condition is met
-const result = await pollUntil(async () => {
-  const status = await page.getAttribute('.status', 'data-state');
-  return status === 'completed' ? status : null;
-}, { interval: 500, timeout: 10000 });
+const result = await pollUntil(
+  async () => {
+    const status = await page.getAttribute(".status", "data-state");
+    return status === "completed" ? status : null;
+  },
+  { interval: 500, timeout: 10000 },
+);
 ```
 
 ## Wait Strategies
@@ -56,19 +62,35 @@ const result = await pollUntil(async () => {
 ```typescript
 // Wait for multiple conditions simultaneously
 await waitForCondition(async () => {
-  const isVisible = await page.locator('#content').isVisible();
-  const isEnabled = await page.locator('#submit').isEnabled();
-  const hasData = await page.locator('.data-row').count() > 0;
-  
+  const isVisible = await page.locator("#content").isVisible();
+  const isEnabled = await page.locator("#submit").isEnabled();
+  const hasData = (await page.locator(".data-row").count()) > 0;
+
   return isVisible && isEnabled && hasData;
 });
 
 // Wait for text content to stabilize
-await waitForStableContent(page.locator('.loading-text'), {
+await waitForStableContent(page.locator(".loading-text"), {
   stableTime: 1000,
-  checkInterval: 100
+  checkInterval: 100,
 });
 ```
+
+## Default timeout
+
+`waitForTextInAnyElement` and `waitForAnyCondition` wait 30000 ms when you pass no `timeout`. Since 0.2.0
+that default follows `configureTools`, read at call time; an explicit `timeout` always wins.
+
+```typescript
+import { configureTools } from "playwright-tools";
+
+configureTools({ defaultTimeout: 10_000 });
+await waitForAnyCondition([() => page.getByText("Saved").waitFor(), () => page.getByText("Error").waitFor()]); // gives up after 10 s
+
+await waitForTextInAnyElement([page.locator(".toast")], "Saved", { timeout: 2000 }); // 2 s
+```
+
+`waitForTextInAnyElement` caps the timeout at 300000 ms (5 minutes).
 
 ## Best Practices
 

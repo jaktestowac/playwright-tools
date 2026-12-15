@@ -6,6 +6,7 @@ import {
   NetworkMonitoringOptions,
   NetworkMonitoringReport,
 } from "./types";
+import { createUrlMatcher } from "./url-match";
 
 /**
  * Advanced Network Monitoring utility for comprehensive network analysis.
@@ -15,7 +16,8 @@ import {
  * ```typescript
  * const monitor = createNetworkMonitor(page, {
  *   captureResponseBodies: true,
- *   trackPerformance: true,
+ *   urlFilter: '**\/api/**',
+ *   match: 'glob',
  *   slowRequestThreshold: 1000
  * });
  *
@@ -64,6 +66,12 @@ export function createNetworkMonitor(page: Page, options: NetworkMonitoringOptio
     ) as NetworkMonitoringOptions),
   };
   let requestCounter = 0;
+  // With an explicit `match`, a string urlFilter is compiled once (an invalid regex throws here).
+  // Without it, the legacy substring check below is used.
+  const urlFilterMatcher =
+    typeof defaultOptions.urlFilter === "string" && defaultOptions.match
+      ? createUrlMatcher(defaultOptions.urlFilter, defaultOptions.match)
+      : undefined;
 
   // Event handlers still running (they await headers/bodies); stop() waits for them.
   const pending = new Set<Promise<void>>();
@@ -104,7 +112,9 @@ export function createNetworkMonitor(page: Page, options: NetworkMonitoringOptio
 
     // URL filter
     const urlPattern = defaultOptions.urlFilter;
-    if (typeof urlPattern === "string" && !url.includes(urlPattern)) {
+    if (urlFilterMatcher) {
+      if (!urlFilterMatcher(url)) return false;
+    } else if (typeof urlPattern === "string" && !url.includes(urlPattern)) {
       return false;
     }
     if (urlPattern instanceof RegExp) {
@@ -293,7 +303,9 @@ export function createNetworkMonitor(page: Page, options: NetworkMonitoringOptio
   const handleResponse = tracked(onResponse);
   const handleRequestFailed = tracked(onRequestFailed);
 
-  return {
+  // Methods call each other through `monitor`, not `this`, so they also work when destructured
+  // (`const { exportToJson } = monitor`).
+  const monitor = {
     /**
      * Start monitoring network activity.
      * @returns Promise that resolves when monitoring is active
@@ -360,15 +372,15 @@ export function createNetworkMonitor(page: Page, options: NetworkMonitoringOptio
 
     /**
      * Get events for a specific URL pattern.
+     *
+     * @param urlPattern - A RegExp, or a string matched per `match`
+     * @param match - How a string is matched: `"substring"` (the default when omitted), `"regex"` or
+     *   `"glob"` (`page.waitForURL` rules). Ignored for a RegExp.
      */
-    getEventsByUrl(urlPattern: string | RegExp): NetworkEvent[] {
-      // Drop g/y: a stateful pattern would carry lastIndex between URLs and skip every other match
-      const regex =
-        urlPattern instanceof RegExp ? new RegExp(urlPattern.source, urlPattern.flags.replace(/[gy]/g, "")) : null;
-      return events.filter((event) => {
-        const url = event.request?.url || event.response?.url || "";
-        return regex ? regex.test(url) : url.includes(urlPattern as string);
-      });
+    getEventsByUrl(urlPattern: string | RegExp, match?: "substring" | "regex" | "glob"): NetworkEvent[] {
+      // createUrlMatcher drops g/y: a stateful pattern would carry lastIndex between URLs and skip every other match
+      const matches = createUrlMatcher(urlPattern, match ?? "substring");
+      return events.filter((event) => matches(event.request?.url || event.response?.url || ""));
     },
 
     /**
@@ -383,8 +395,9 @@ export function createNetworkMonitor(page: Page, options: NetworkMonitoringOptio
 
     /**
      * Generate a comprehensive monitoring report.
+     * `report.events` and `report.requests` are the same array of every captured event.
      */
-    getReport(): NetworkMonitoringReport {
+    getReport(): NetworkMonitoringReport & { events: NetworkEvent[] } {
       const responses = events.filter((e) => e.type === "response");
       const failedRequests = events.filter((e) => e.type === "requestfailed");
       const requests = events.filter((e) => e.type === "request");
@@ -423,10 +436,11 @@ export function createNetworkMonitor(page: Page, options: NetworkMonitoringOptio
       const sizeOf = (event: NetworkEvent) => (event.response ? responseSizes.get(event.response) : undefined);
       const totalDataTransferred = responses.reduce((total, event) => total + (sizeOf(event) ?? 0), 0);
 
-      // Identify slow requests
-      const slowRequests = responses.filter(
-        (event) => (event.response?.timing.duration || 0) > defaultOptions.slowRequestThreshold,
-      );
+      // Identify slow requests (skipped with analyzeSlowRequests: false)
+      const slowRequests =
+        defaultOptions.analyzeSlowRequests === false
+          ? []
+          : responses.filter((event) => (event.response?.timing.duration || 0) > defaultOptions.slowRequestThreshold);
 
       // URL analysis
       const urlCounts = new Map<string, number>();
@@ -481,7 +495,8 @@ export function createNetworkMonitor(page: Page, options: NetworkMonitoringOptio
           ? knownResponseSizes.reduce((sum, size) => sum + size, 0) / knownResponseSizes.length
           : 0;
 
-      return {
+      const allEvents = [...events];
+      const report: NetworkMonitoringReport = {
         summary: {
           totalRequests: requests.length,
           totalResponses: responses.length,
@@ -492,7 +507,7 @@ export function createNetworkMonitor(page: Page, options: NetworkMonitoringOptio
           totalDataTransferred,
           monitoringDuration,
         },
-        requests: [...events],
+        requests: allEvents,
         slowRequests,
         failedRequests,
         performanceMetrics: {
@@ -506,13 +521,21 @@ export function createNetworkMonitor(page: Page, options: NetworkMonitoringOptio
           slowestEndpoints,
         },
       };
+      // Non-enumerable alias: JSON output, object spreads and deep-equality checks stay as before.
+      Object.defineProperty(report, "events", {
+        value: allEvents,
+        enumerable: false,
+        writable: true,
+        configurable: true,
+      });
+      return report as NetworkMonitoringReport & { events: NetworkEvent[] };
     },
 
     /**
      * Export monitoring data to JSON format.
      */
     exportToJson(): string {
-      return JSON.stringify(this.getReport(), null, 2);
+      return JSON.stringify(monitor.getReport(), null, 2);
     },
 
     /**
@@ -552,6 +575,7 @@ export function createNetworkMonitor(page: Page, options: NetworkMonitoringOptio
       return csvRows.join("\n");
     },
   };
+  return monitor;
 }
 
 /**
@@ -572,7 +596,7 @@ export function createNetworkMonitor(page: Page, options: NetworkMonitoringOptio
  *     await page.click('#load-data');
  *     return await page.textContent('#result');
  *   },
- *   { trackPerformance: true, captureResponseBodies: true }
+ *   { captureResponseBodies: true }
  * );
  *
  * console.log(`Operation result: ${result}`);
@@ -583,7 +607,7 @@ export async function monitorNetworkDuring<T>(
   page: Page,
   operation: () => Promise<T>,
   options: NetworkMonitoringOptions = {},
-): Promise<{ result: T; report: NetworkMonitoringReport }> {
+): Promise<{ result: T; report: NetworkMonitoringReport & { events: NetworkEvent[] } }> {
   const monitor = createNetworkMonitor(page, options);
 
   await monitor.start();

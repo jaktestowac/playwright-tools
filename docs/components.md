@@ -24,7 +24,7 @@ import { createComponent } from "playwright-tools";
 const comp = createComponent(page, page.locator("#root"));
 
 await comp.waitForReady();
-const isVisible = await comp.isVisible();
+const appeared = await comp.waitForVisible(); // waits, then true/false
 
 // Extend ad-hoc
 const withHelpers = comp.extend({
@@ -34,6 +34,26 @@ const withHelpers = comp.extend({
 });
 ```
 
+`waitForVisible(timeout?)` waits up to the timeout for the root to become visible and resolves `true`, or `false` when it does not; it never throws on timeout. `isVisible(timeout?)` does exactly the same (it waits too, unlike Playwright's `locator.isVisible()`). For the current state without waiting, use `comp.root.isVisible()`.
+
+### Timeouts
+
+Every component's waits (`waitForReady`, `waitForVisible`/`isVisible`, a dropdown or combobox waiting for its panel in `open()`) use, in this order:
+
+1. `options.timeout`;
+2. `options.defaultTimeout` (older name, still supported);
+3. the library-wide default: 30000 ms, or whatever you set with `configureTools`.
+
+```ts
+import { configureTools, createModal } from "playwright-tools";
+
+configureTools({ defaultTimeout: 10_000 }); // all components (and other helpers) now wait 10 s by default
+
+const modal = createModal(page, page.locator(".modal"), { timeout: 2_000 }); // this one waits 2 s
+```
+
+The library-wide default is read when a method runs, not when the component is created. A timeout passed to a method (`waitForReady(500)`) always wins.
+
 ## Included component factories
 
 All factories follow the same signature:
@@ -42,7 +62,28 @@ All factories follow the same signature:
 createX(page, rootLocator, options?, extensions?)
 ```
 
-Where `extensions` is a plain object merged into the returned component.
+Where `extensions` is a plain object merged into the returned component. The return type includes the extensions' members (for example `Modal & T`).
+
+### Exact text matching
+
+Methods that find an element by its text match a case-insensitive substring by default, so `"Apple"` also matches `"Pineapple"`. Pass `{ exact: true }` to require the element's whole text, trimmed, to equal the given text (case-sensitive):
+
+| Method                         | Exact call                                                                                                     |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| `dropdown.selectByText`        | `selectByText("Apple", { exact: true })`                                                                       |
+| `tabs.selectTabByText`         | `selectTabByText("Apple", { exact: true })`                                                                    |
+| `table.findRowByCellText`      | `findRowByCellText("Apple", { exact: true })`: rows with a cell (`cellSelector`) whose text is exactly "Apple" |
+| `combobox.selectRowByCellText` | `selectRowByCellText("td", "Apple", { exact: true })`                                                          |
+| `radioGroup.selectByLabelText` | `selectByLabelText("Apple", { exact: true })`                                                                  |
+
+### Deprecated options
+
+These options were never used; they are kept so existing code still compiles, and setting them has no effect:
+
+- `ComponentOptions.selector`: pass the root locator instead.
+- `ComponentOptions.enableAccessibilityChecks`: use `checkAccessibility` or `createPageObject({ enableAccessibilityChecks })`.
+- `DropdownOptions.searchable`, `ComboboxWithGridOptions.searchable`: `search()` is always available; set `searchInputSelector`.
+- `TableComponentOptions.includeHeaders`: use `bodyRowSelector: "tbody tr"` to leave out the header row.
 
 ### Modal / dialog
 
@@ -54,7 +95,8 @@ const modal = createModal(page, page.locator(".modal"), {
   confirmSelector: "button:has-text('Save')",
 });
 
-await modal.isOpen();
+await modal.waitForVisible(); // wait for it to appear
+await modal.isOpen(); // current state, no waiting
 await modal.confirm();
 ```
 
@@ -70,6 +112,16 @@ const dd = createDropdown(page, page.locator(".user-menu"), {
 
 await dd.open();
 await dd.selectByText("Sign out");
+await dd.selectByText("Apple", { exact: true }); // not "Pineapple"
+```
+
+The panel is found through the trigger's `aria-controls`/`aria-owns`, then a `panelSelector` match inside the root, then a visible `panelSelector` match on the page. When you already have the panel, pass it as `panel` and that lookup is skipped:
+
+```ts
+const dd = createDropdown(page, page.locator(".user-menu"), {
+  panel: page.locator("#user-menu-popup"),
+  searchInputSelector: "input.filter", // used by search(); default: input[type="search"], input[placeholder], input[aria-label*="search"]
+});
 ```
 
 ### Table
@@ -82,6 +134,14 @@ const table = createTableComponent(page, page.locator("table"));
 const headers = await table.getHeaders();
 const firstRow = await table.extractRowData(0);
 await table.selectRow(1);
+```
+
+By default rows are every `tr` (or `rowSelector`), so in a table with a `<thead>` row index 0 is the header row. Set `bodyRowSelector: "tbody tr"` to skip it; `getRows`, `getRow`, `getCell`, `extractRowData`, `findRowByCellText` and `selectRow` then count data rows only. `bodyRowSelector` takes precedence over `rowSelector`.
+
+```ts
+const table = createTableComponent(page, page.locator("table"), { bodyRowSelector: "tbody tr" });
+const firstDataRow = await table.extractRowData(0);
+const apple = table.findRowByCellText("Apple", { exact: true });
 ```
 
 ### Date picker
@@ -101,7 +161,13 @@ import { createTabs } from "playwright-tools";
 
 const tabs = createTabs(page, page.locator(".tabs"));
 await tabs.selectTabByText("Settings");
+await tabs.selectTabByText("General", { exact: true });
+
+const panel = await tabs.getActivePanel();
+await expect(panel).toContainText("Notifications");
 ```
+
+`getActivePanel()` returns the element named by the active tab's `aria-controls`, or else the first visible `panelSelector` match inside the root (default `[role="tabpanel"], .tab-panel`).
 
 ### Pagination
 
@@ -126,6 +192,8 @@ await email.fill("user@example.com");
 await email.press("Enter");
 ```
 
+`getValue()` returns the value of an `<input>`, `<textarea>` or `<select>`, and the text of a contenteditable element.
+
 ### Checkbox
 
 ```ts
@@ -143,6 +211,7 @@ import { createRadioGroup } from "playwright-tools";
 
 const shipping = createRadioGroup(page, page.locator(".shipping-method"));
 await shipping.selectByLabelText("Express");
+await shipping.selectByLabelText("Standard", { exact: true }); // not "Standard plus"
 ```
 
 ### Alert / toast
@@ -188,7 +257,10 @@ const combo = createComboboxWithGrid(page, page.locator(".customer-picker"), {
 await combo.open();
 await combo.search("Acme");
 await combo.selectRowByCellText("td:nth-child(1)", "Acme Corp");
+await combo.selectRowByCellText("td:nth-child(1)", "Acme", { exact: true }); // not "Acme Corp"
 ```
+
+Like the dropdown, the combobox accepts `panel: Locator` to use a known panel instead of `dropdownSelector` and the trigger's `aria-controls`.
 
 ## Using components inside page objects
 

@@ -38,6 +38,24 @@ await assertElementsVisible(menuItems);
 await assertElementsHaveText(menuItems, ['Home', 'About', 'Contact']);
 ```
 
+## `expectElementsToBeVisible` and `expectAll`
+
+```typescript
+await expectElementsToBeVisible([header, loginButton, footer], expect, { soft: true, concurrent: true, timeout: 10_000 });
+
+await expectAll([
+  () => expect(page.getByText('Welcome')).toBeVisible(),
+  () => expect(page.getByRole('button', { name: 'Login' })).toBeEnabled(),
+]);
+```
+
+Prefer Playwright's built-ins when they read as clearly:
+
+- To have every failure reported, call `expect.soft(...)` for each element. `expectAll` stops at the first failure.
+- For a one-off concurrent check, `await Promise.all([...])` does the same as `expectAll`.
+
+Without `timeout`, both helpers use Playwright's `expect` timeout.
+
 ## Bulk Assertions
 
 ```typescript

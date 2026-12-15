@@ -1,16 +1,29 @@
 import type { BrowserContext, Page } from "@playwright/test";
+import { getDefaultTimeout } from "./config";
+import type { PageIdleOptions } from "./types";
+import { testRegExp, urlMatchesExpected } from "./url-match";
 
 export type SafeNavigateOptions = {
   timeout?: number;
+  /**
+   * When to consider navigation complete. Default: `'networkidle'` (kept for backwards compatibility).
+   *
+   * Playwright discourages `networkidle`: pages with polling, analytics or websockets may never reach
+   * it. Prefer `waitUntil: 'load'` plus `waitForSelector`, or wait for the specific response you need.
+   */
   waitUntil?: "load" | "domcontentloaded" | "networkidle" | "commit";
   /**
-   * Validates the final URL against this regex. Uses `expect(url).toMatch()` when `expect` is passed,
-   * otherwise throws an `Error` on mismatch.
+   * Validates the final URL against this pattern. Uses `expect(url).toMatch()` when `expect` is passed,
+   * otherwise throws an `Error` on mismatch. A string must be contained in the URL (what `toMatch`
+   * does with a string).
    */
-  expectedUrlPattern?: RegExp;
+  expectedUrlPattern?: RegExp | string;
   /** Docs option: wait for this selector after navigation. */
   waitForSelector?: string;
-  /** Docs option: wait for network idle after navigation (default is already networkidle). */
+  /**
+   * Docs option: wait for network idle after navigation (default is already networkidle).
+   * Playwright discourages `networkidle`; prefer `waitForSelector` or waiting for a specific response.
+   */
   waitForNetworkIdle?: boolean;
   /** Docs option: wait for a function to evaluate to true after navigation. */
   waitForFunction?: Parameters<Page["waitForFunction"]>[0];
@@ -20,8 +33,18 @@ export type SafeNavigateOptions = {
 
 export type WaitForPageLoadOptions = {
   timeout?: number;
-  /** Wait for `networkidle` state. Default: true (backwards compatible). */
+  /**
+   * Wait for `networkidle` state. Default: true (backwards compatible).
+   *
+   * Playwright discourages `networkidle`: pages with polling, analytics or websockets may never reach
+   * it. Prefer `waitUntil: 'load'` with `requiredElements`, or wait for the specific response you need.
+   */
   networkIdle?: boolean;
+  /**
+   * Load state to wait for instead of `networkidle`. When set, `networkIdle` is ignored.
+   * `domContentLoaded` still adds its own wait. Default: unset (wait for `networkidle`).
+   */
+  waitUntil?: "load" | "domcontentloaded" | "networkidle";
   /** Also wait for DOMContentLoaded state. Default: false. */
   domContentLoaded?: boolean;
   /** Docs option: required elements to be visible before returning. */
@@ -36,7 +59,8 @@ export type WaitForPageLoadOptions = {
  * @param url - The URL to navigate to
  * @param options - Optional configuration object
  * @param options.timeout - Maximum time to wait for navigation (in milliseconds)
- * @param options.waitUntil - When to consider navigation complete (default: 'networkidle')
+ * @param options.waitUntil - When to consider navigation complete (default: 'networkidle').
+ *   Playwright discourages `networkidle`; prefer `'load'` plus `waitForSelector`, or wait for a specific response.
  * @param options.expectedUrlPattern - Pattern to match the final URL against
  * @param expect - The Playwright expect function (optional, for URL validation)
  * @returns Promise that resolves when navigation is complete
@@ -81,95 +105,41 @@ export async function safeNavigate(page: Page, url: string, options?: SafeNaviga
       expect(page.url()).toMatch(options.expectedUrlPattern);
     } else {
       const current = page.url();
-      if (!testRegExp(options.expectedUrlPattern, current)) {
+      const pattern = options.expectedUrlPattern;
+      const matches = typeof pattern === "string" ? current.includes(pattern) : testRegExp(pattern, current);
+      if (!matches) {
+        const shown = typeof pattern === "string" ? JSON.stringify(pattern) : String(pattern);
         throw new Error(
-          `Expected URL after navigating to ${JSON.stringify(url)} to match ${options.expectedUrlPattern}, but got ${JSON.stringify(current)}.`,
+          `Expected URL after navigating to ${JSON.stringify(url)} to match ${shown}, but got ${JSON.stringify(current)}.`,
         );
       }
     }
   }
 }
 
-/** Test a RegExp without being affected by (or changing) the `lastIndex` of a `g`/`y` regex. */
-function testRegExp(pattern: RegExp, value: string): boolean {
-  if (!pattern.global && !pattern.sticky) return pattern.test(value);
-  return new RegExp(pattern.source, pattern.flags.replace(/[gy]/g, "")).test(value);
-}
-
-const GLOB_CHARS = /\*/;
-const ABSOLUTE_URL = /^[a-zA-Z][a-zA-Z\d+.-]*:/;
-
-/** Convert a URL glob to a RegExp: `**` matches any characters, `*` any characters except `/`. */
-function globToRegExp(glob: string): RegExp {
-  let source = "^";
-  for (let i = 0; i < glob.length; i++) {
-    const c = glob[i];
-    if (c === "*") {
-      if (glob[i + 1] === "*") {
-        while (glob[i + 1] === "*") i++;
-        source += ".*";
-      } else {
-        source += "[^/]*";
-      }
-    } else {
-      source += c.replace(/[.+?^${}()|[\]\\/]/g, "\\$&");
-    }
-  }
-  return new RegExp(source + "$");
-}
-
-/** Resolve a relative URL (or URL glob) against the origin of `currentUrl`, as `page.waitForURL` does with a base URL. */
-function resolveAgainstOrigin(expected: string, currentUrl: string): string {
-  if (ABSOLUTE_URL.test(expected) || expected.startsWith("*")) return expected;
-  let origin: string;
-  try {
-    origin = new URL(currentUrl).origin;
-  } catch {
-    return expected;
-  }
-  // about:blank, data: and file: URLs have an opaque ("null") origin, so there is nothing to resolve against.
-  if (!origin || origin === "null") return expected;
-  if (GLOB_CHARS.test(expected)) {
-    // Do not pass globs through `new URL()`, which would percent-encode `*`.
-    return origin + (expected.startsWith("/") ? "" : "/") + expected;
-  }
-  try {
-    return new URL(expected, origin).toString();
-  } catch {
-    return expected;
-  }
-}
-
-/**
- * Check a URL against a string or RegExp the way `page.waitForURL` treats them:
- * strings may be relative (resolved against the current page's origin) and may use `*` / `**` globs.
- * An absolute string without glob characters must match exactly.
- */
-function urlMatchesExpected(current: string, expected: string | RegExp): boolean {
-  if (typeof expected !== "string") return testRegExp(expected, current);
-  if (current === expected) return true;
-  const resolved = resolveAgainstOrigin(expected, current);
-  if (GLOB_CHARS.test(resolved)) return globToRegExp(resolved).test(current);
-  return current === resolved;
-}
-
 /**
  * Wait for a page to be fully loaded with no ongoing network activity.
- * Uses the 'networkidle' state to ensure all resources have finished loading.
+ * By default waits for the `networkidle` load state.
+ *
+ * Playwright discourages `networkidle`: pages with polling, analytics or websockets may never
+ * reach it, and pages that do can still be missing content. Prefer `waitUntil: 'load'` (or
+ * `'domcontentloaded'`) together with `requiredElements`, or wait for the specific response
+ * you need with `waitForNetworkRequest`.
  *
  * @param page - The Playwright page instance
  * @param options - Optional configuration object
- * @param options.timeout - Maximum time to wait for network idle state (in milliseconds)
+ * @param options.timeout - Maximum time to wait for each state (in milliseconds; Playwright's default when omitted)
+ * @param options.waitUntil - Load state to wait for instead of `networkidle`. Overrides `networkIdle`.
  * @returns Promise that resolves when the page is fully loaded
  *
  * @example
  * ```typescript
  * await page.goto('https://example.com');
- * await waitForPageLoad(page, { timeout: 30000 });
+ * await waitForPageLoad(page, { waitUntil: 'load', requiredElements: ['#app'] });
  * ```
  */
-export async function waitForPageLoad(page: Page, options?: { timeout?: number }) {
-  const opts = options as WaitForPageLoadOptions | undefined;
+export async function waitForPageLoad(page: Page, options?: WaitForPageLoadOptions) {
+  const opts = options;
   const timeout = opts?.timeout;
 
   // Backwards compatible default: only wait for networkidle.
@@ -180,7 +150,9 @@ export async function waitForPageLoad(page: Page, options?: { timeout?: number }
   if (waitDomContentLoaded) {
     await page.waitForLoadState("domcontentloaded", { timeout });
   }
-  if (waitNetworkIdle) {
+  if (opts?.waitUntil) {
+    await page.waitForLoadState(opts.waitUntil, { timeout });
+  } else if (waitNetworkIdle) {
     await page.waitForLoadState("networkidle", { timeout });
   }
   for (const selector of requiredElements) {
@@ -192,43 +164,50 @@ export async function waitForPageLoad(page: Page, options?: { timeout?: number }
  * Wait for page to be completely idle (no network activity, animations, etc.).
  * More thorough than basic networkidle, includes checking for animations and timers.
  *
+ * Playwright discourages `networkidle`, which this helper waits for by default: pages with polling,
+ * analytics or websockets may never reach it. Pass `waitUntil: 'load'` (or `networkIdle: false`)
+ * and wait for the content or response you actually need.
+ *
  * @param page - The Playwright page instance
  * @param options - Optional configuration object
- * @param options.timeout - Maximum time to wait (in milliseconds)
+ * @param options.timeout - Maximum time to wait (in milliseconds; default: `configureTools` `defaultTimeout`, 30000)
  * @param options.networkIdle - Wait for network idle (default: true)
+ * @param options.waitUntil - Load state to wait for instead of `networkidle`; overrides `networkIdle`
  * @param options.noAnimations - Wait for CSS animations to complete (default: true)
- * @param options.noTimers - Wait for JavaScript timers to complete (default: false)
+ * @param options.noTimers - Wait for loading indicators to disappear (default: false)
+ * @param options.noMutations - Wait until the DOM has not changed for `settleTime` ms (default: false)
+ * @param options.settleTime - Extra wait after everything else is idle, in ms (default: 100)
  * @returns Promise that resolves when page is completely idle
  *
  * @example
  * ```typescript
  * await page.goto('/complex-page');
  * await waitForPageIdle(page, {
- *   timeout: 30000,
- *   networkIdle: true,
- *   noAnimations: true
+ *   waitUntil: 'load',
+ *   noAnimations: true,
+ *   noMutations: true
  * });
  * ```
  */
-export async function waitForPageIdle(
-  page: Page,
-  options?: {
-    timeout?: number;
-    networkIdle?: boolean;
-    noAnimations?: boolean;
-    noTimers?: boolean;
-  },
-) {
-  const timeout = options?.timeout ?? 30000;
+export async function waitForPageIdle(page: Page, options?: PageIdleOptions) {
+  const timeout = options?.timeout ?? getDefaultTimeout();
   const networkIdle = options?.networkIdle !== false;
   const noAnimations = options?.noAnimations !== false;
   const noTimers = options?.noTimers || false;
+  const noMutations = options?.noMutations === true;
+  const settleTime = Math.max(0, options?.settleTime ?? 100);
 
   const promises: Promise<void>[] = [];
 
-  // Wait for network idle
-  if (networkIdle) {
+  // Wait for network idle (or the requested load state)
+  if (options?.waitUntil) {
+    promises.push(page.waitForLoadState(options.waitUntil, { timeout }));
+  } else if (networkIdle) {
     promises.push(page.waitForLoadState("networkidle", { timeout }));
+  }
+  // Wait for the DOM to stop changing
+  if (noMutations) {
+    promises.push(waitForNoMutations(page, settleTime, timeout));
   }
   // Wait for animations to complete
   if (noAnimations) {
@@ -277,7 +256,37 @@ export async function waitForPageIdle(
   await Promise.all(promises);
 
   // Additional wait to ensure everything has settled
-  await page.waitForTimeout(100);
+  await page.waitForTimeout(settleTime);
+}
+
+/** Resolve once the document has had no DOM mutations for `quietMs` ms; reject after `timeout` ms. */
+async function waitForNoMutations(page: Page, quietMs: number, timeout: number): Promise<void> {
+  await page.evaluate(
+    ({ quiet, limit }) =>
+      new Promise<void>((resolve, reject) => {
+        let quietTimer: ReturnType<typeof setTimeout>;
+        const observer = new MutationObserver(() => {
+          clearTimeout(quietTimer);
+          quietTimer = setTimeout(done, quiet);
+        });
+        const limitTimer =
+          limit > 0
+            ? setTimeout(() => {
+                observer.disconnect();
+                clearTimeout(quietTimer);
+                reject(new Error(`DOM kept changing for ${limit}ms`));
+              }, limit)
+            : undefined;
+        function done() {
+          observer.disconnect();
+          clearTimeout(limitTimer);
+          resolve();
+        }
+        observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+        quietTimer = setTimeout(done, quiet);
+      }),
+    { quiet: quietMs, limit: timeout },
+  );
 }
 
 /**
@@ -340,15 +349,28 @@ export async function goForward(
   }
 }
 
+/**
+ * Returns `true` when the page reaches the requested states within `timeout`, `false` otherwise.
+ * Nothing is checked by default.
+ *
+ * @param options.checkElements - Selectors that must be visible
+ * @param options.checkNetworkIdle - Wait for `networkidle` (discouraged by Playwright; prefer `waitUntil: 'load'` plus `checkElements`)
+ * @param options.waitUntil - Load state to wait for (checked before `checkNetworkIdle`)
+ * @param options.timeout - Per-check timeout in ms (Playwright's default when omitted)
+ */
 export async function isPageReady(
   page: Page,
   options?: {
     checkElements?: string[];
     checkNetworkIdle?: boolean;
+    waitUntil?: "load" | "domcontentloaded" | "networkidle";
     timeout?: number;
   },
 ): Promise<boolean> {
   try {
+    if (options?.waitUntil) {
+      await page.waitForLoadState(options.waitUntil, { timeout: options?.timeout });
+    }
     if (options?.checkNetworkIdle) {
       await page.waitForLoadState("networkidle", { timeout: options?.timeout });
     }
@@ -412,6 +434,13 @@ export async function navigateToHistoryPosition(
   }
 }
 
+/**
+ * Open `url` in a new page of `context` and return the page.
+ *
+ * @param options.waitUntil - When to consider navigation complete (default: `'networkidle'`, kept for
+ *   backwards compatibility). Playwright discourages `networkidle`; prefer `'load'` and then wait for
+ *   the element or response you need.
+ */
 export async function openNewTab(
   context: BrowserContext,
   url: string,
@@ -440,6 +469,14 @@ export async function closeTab(page: Page) {
 /**
  * `safeNavigate` with retries. A failed `expectedUrlPattern` check counts as a failed attempt.
  * Pass Playwright's `expect` as the last argument to validate the URL with `expect().toMatch()`.
+ *
+ * `waitUntil` defaults to `'networkidle'` as in `safeNavigate`; Playwright discourages it, so prefer
+ * `waitUntil: 'load'` with `waitForSelector`.
+ *
+ * @param options.maxRetries - Retries after the first attempt (default: 3)
+ * @param options.retryDelay - Delay between attempts in ms (default: 1000)
+ * @param options.shouldRetry - Called with the error and the number of the attempt that failed
+ *   (1 for the first). Return `false` to stop and throw that error. Default: retry every error.
  */
 export async function navigateWithRetry(
   page: Page,
@@ -447,6 +484,7 @@ export async function navigateWithRetry(
   options?: SafeNavigateOptions & {
     maxRetries?: number;
     retryDelay?: number;
+    shouldRetry?: (error: any, attempt: number) => boolean;
   },
   expect?: any,
 ) {
@@ -461,6 +499,7 @@ export async function navigateWithRetry(
     } catch (err) {
       lastError = err;
       if (attempt === maxRetries) break;
+      if (options?.shouldRetry && !options.shouldRetry(err, attempt + 1)) break;
       await page.waitForTimeout(retryDelay);
     }
   }
@@ -468,6 +507,19 @@ export async function navigateWithRetry(
   throw lastError;
 }
 
+/**
+ * Go to a route of a single-page app.
+ *
+ * By default this is a full `page.goto(route)`. With `clientSide: true` the page is not reloaded:
+ * the route is pushed with `history.pushState` (resolved against the current URL), a `popstate`
+ * event is dispatched so routers that listen for it (React Router, Vue Router, ...) render the new
+ * route, and the helper waits until `location.href` is the new URL.
+ *
+ * @param options.waitUntil - Load state for `page.goto` (default: `'domcontentloaded'`; ignored with `clientSide`)
+ * @param options.waitForPushState - After `page.goto`, also wait for the URL to match `route`
+ * @param options.waitForSelector - Wait for this selector at the end
+ * @param options.clientSide - Navigate with the History API instead of `page.goto` (default: false)
+ */
 export async function navigateSPA(
   page: Page,
   route: string,
@@ -475,11 +527,25 @@ export async function navigateSPA(
     waitForPushState?: boolean;
     waitForSelector?: string;
     timeout?: number;
+    waitUntil?: "load" | "domcontentloaded" | "networkidle" | "commit";
+    clientSide?: boolean;
   },
 ) {
-  await page.goto(route, { waitUntil: "domcontentloaded", timeout: options?.timeout });
-  if (options?.waitForPushState) {
-    await page.waitForURL(route as any, { timeout: options?.timeout });
+  if (options?.clientSide) {
+    const target = await page.evaluate((path) => {
+      const href = new URL(path, window.location.href).href;
+      window.history.pushState({}, "", href);
+      window.dispatchEvent(new PopStateEvent("popstate", { state: {} }));
+      return href;
+    }, route);
+    await page.waitForFunction((expected) => window.location.href === expected, target, {
+      timeout: options?.timeout,
+    });
+  } else {
+    await page.goto(route, { waitUntil: options?.waitUntil ?? "domcontentloaded", timeout: options?.timeout });
+    if (options?.waitForPushState) {
+      await page.waitForURL(route as any, { timeout: options?.timeout });
+    }
   }
   if (options?.waitForSelector) {
     await page.waitForSelector(options.waitForSelector, { timeout: options?.timeout });

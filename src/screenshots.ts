@@ -1,4 +1,5 @@
 import type { Page, Locator } from "@playwright/test";
+import type { ScreenshotOptions } from "./types";
 
 /**
  * Take a full-page screenshot with an ISO timestamp in the filename.
@@ -8,6 +9,11 @@ import type { Page, Locator } from "@playwright/test";
  * @param name - Base name for the screenshot file
  * @param options - Optional configuration object
  * @param options.path - Directory path where the screenshot should be saved
+ * @param options.fullPage - Capture the full scrollable page (default: true)
+ * @param options.clip - Capture only this area of the page
+ * @param options.omitBackground - Hide the default white background (PNG only)
+ * @param options.type - "png" (default) or "jpeg"; also sets the file extension
+ * @param options.quality - JPEG quality, 0-100 (only with `type: "jpeg"`)
  * @returns Promise that resolves to the full path of the saved screenshot
  *
  * @example
@@ -17,14 +23,25 @@ import type { Page, Locator } from "@playwright/test";
  *
  * await takeTimestampedScreenshot(page, 'error', { path: './screenshots' });
  * // Saves to: './screenshots/error-2025-06-22T10-30-45-123Z.png'
+ *
+ * await takeTimestampedScreenshot(page, 'hero', { type: 'jpeg', quality: 80, fullPage: false });
+ * // Saves to: 'hero-2025-06-22T10-30-45-123Z.jpeg'
  * ```
  */
-export async function takeTimestampedScreenshot(page: Page, name: string, options?: { path?: string }) {
+export async function takeTimestampedScreenshot(page: Page, name: string, options?: ScreenshotOptions) {
   const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
-  const filename = `${name}-${timestamp}.png`;
+  const type = options?.type ?? "png";
+  const filename = `${name}-${timestamp}.${type}`;
   const fullPath = options?.path ? `${options.path}/${filename}` : filename;
 
-  await page.screenshot({ path: fullPath, fullPage: true });
+  // Only the screenshot options the caller set are passed on (debugScreenshot passes its own
+  // options object here too); without any, the call is exactly as before.
+  const extra: Omit<ScreenshotOptions, "path" | "fullPage"> = {};
+  if (options?.clip !== undefined) extra.clip = options.clip;
+  if (options?.omitBackground !== undefined) extra.omitBackground = options.omitBackground;
+  if (options?.type !== undefined) extra.type = options.type;
+  if (options?.quality !== undefined) extra.quality = options.quality;
+  await page.screenshot({ path: fullPath, fullPage: options?.fullPage ?? true, ...extra });
   return fullPath;
 }
 
@@ -38,6 +55,8 @@ export async function takeTimestampedScreenshot(page: Page, name: string, option
  * @param options.path - Directory path for the screenshot
  * @param options.highlightElements - Elements to highlight with a red border
  * @param options.annotations - Text annotations to add to the screenshot
+ * @param options.fullPage - Also accepts the other `takeTimestampedScreenshot` options
+ *   (`fullPage`, `clip`, `omitBackground`, `type`, `quality`)
  * @returns Promise that resolves to the screenshot path
  *
  * @example
@@ -51,7 +70,7 @@ export async function takeTimestampedScreenshot(page: Page, name: string, option
 export async function debugScreenshot(
   page: Page,
   name: string,
-  options?: {
+  options?: ScreenshotOptions & {
     path?: string;
     highlightElements?: Locator[];
     annotations?: string[];

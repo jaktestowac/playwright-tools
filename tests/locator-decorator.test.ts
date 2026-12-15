@@ -94,7 +94,8 @@ describe("Locator Decorator", () => {
         enableEnhancedMethods: false,
       });
 
-      expect(isEnhancedLocator(enhanced)).toBe(false);
+      // 0.2.0: still an enhanced locator (it was created by createEnhancedLocator), just without the methods.
+      expect(isEnhancedLocator(enhanced)).toBe(true);
       expect(typeof enhanced.safeClick).toBe("undefined");
     });
 

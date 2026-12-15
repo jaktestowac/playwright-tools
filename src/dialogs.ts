@@ -1,11 +1,13 @@
 import type { Dialog, Page } from "@playwright/test";
+import type { DialogOptions } from "./types";
 
 /**
  * Handle modal dialogs and popups safely.
  * Provides a unified interface for dealing with various types of dialogs.
  *
  * @param page - The Playwright page instance
- * @param action - Function that triggers the dialog
+ * @param action - Function that triggers the dialog. Its resolved value is ignored, so
+ *   `() => page.evaluate(...)` or `() => locator.click()` both work.
  * @param options - Optional configuration object
  * @param options.accept - Whether to accept the dialog (default: true)
  * @param options.promptText - Text to enter in prompt dialogs (an empty string is a valid answer)
@@ -31,18 +33,7 @@ import type { Dialog, Page } from "@playwright/test";
  * );
  * ```
  */
-export async function handleDialog(
-  page: Page,
-  action: () => Promise<void>,
-  options?: {
-    accept?: boolean;
-    promptText?: string;
-    expectedMessage?: string | RegExp;
-    timeout?: number;
-    requireDialog?: boolean;
-  },
-  expect?: any,
-) {
+export async function handleDialog(page: Page, action: () => Promise<unknown>, options?: DialogOptions, expect?: any) {
   const accept = options?.accept !== false;
   const timeout = options?.timeout ?? 100;
   let dialogInfo: { type: string; message: string; defaultValue?: string } | null = null;

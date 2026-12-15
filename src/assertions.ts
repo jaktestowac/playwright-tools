@@ -15,6 +15,10 @@ type ExpectFunction = typeof ExpectType;
  * **Concurrent mode**: Uses Promise.all to check all elements simultaneously for better performance,
  * especially useful when checking many elements or when network latency is a factor.
  *
+ * Prefer Playwright's built-in `expect.soft(locator).toBeVisible()` in a loop when you want every failure
+ * reported, or `Promise.all(locators.map((l) => expect(l).toBeVisible()))` for a one-off concurrent check.
+ * This helper is a shorthand that switches between those with options.
+ *
  * @param locators - Array of Playwright locators to check for visibility
  * @param expect - The Playwright expect function
  * @param options - Configuration options for assertions
@@ -70,6 +74,9 @@ export async function expectElementsToBeVisible(
  * Run multiple expect assertions concurrently using Promise.all.
  * More efficient than sequential assertions when the order doesn't matter.
  * All assertions will be executed simultaneously, but if any fail, you'll get the first failure.
+ *
+ * Prefer Playwright's built-in `expect.soft(...)` when you want every failure reported rather than the
+ * first one, or a plain `await Promise.all([...])`, which does the same as this helper.
  *
  * @param expectations - Array of async functions that return expect assertions OR array of Promise<void>
  * @returns Promise that resolves when all expectations pass

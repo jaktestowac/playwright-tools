@@ -1,5 +1,81 @@
 # Changelog
 
+## 0.2.0
+
+New options, aliases and types; no export was removed, renamed or narrowed. Calls that pass none of the new options behave as in 0.1.9, except for the items under "Behaviour changes you may notice".
+
+### Added
+
+- **Global default timeout:** `configureTools({ defaultTimeout })`, `getToolsConfig()`, `resetToolsConfig()` and `getDefaultTimeout()`, also available as `playwright-tools/config`. Helpers that defaulted to 30 s read this setting; an explicit `timeout` still wins. The setting is shared by the package root and every subpath import.
+- **URL matching:** `match: 'substring' | 'regex' | 'glob'` on `waitForNetworkRequest`, the network monitor's `urlFilter` and `getEventsByUrl(pattern, match?)`. Glob follows `page.waitForURL`. Without `match`, each keeps its old matching.
+- **Navigation:**
+  - `waitUntil` on `waitForPageLoad`, `waitForPageIdle`, `isPageReady` and `navigateSPA`.
+  - `waitForPageIdle`: `settleTime` (default 100 ms).
+  - `navigateWithRetry`: `shouldRetry(error, attempt)`.
+  - `navigateSPA`: `clientSide` (History API navigation without a reload).
+  - `safeNavigate` `expectedUrlPattern` accepts a string (contained in the URL).
+- **Retry:** `retryAction` options `timeout` (overall deadline) and `shouldRetry(error, attempt)`.
+- **Network monitoring:** `report.events`, an alias of `report.requests` (non-enumerable, so JSON output is unchanged). Monitor methods work when destructured.
+- **Errors and performance:** `PlaywrightToolsError<C>` and `createError<C>` for a typed context; `PerformanceMetrics.failed`.
+- **Interactions:**
+  - `testDispatcher` option `forbidRunOnly`.
+  - `handleFileUpload` option `maxFileSize`.
+  - `dragAndDrop` options `sourcePosition` and `targetPosition`.
+  - `scrollToElement` accepts `behavior: "auto"`.
+  - `extractTableData` overloads with a precise return type per `format`/`transformCell`.
+  - `takeTimestampedScreenshot` and `debugScreenshot` options `fullPage`, `clip`, `omitBackground`, `type` and `quality`.
+  - `checkAccessibility` options `checkExpanded`, `checkPressed`, `checkChecked` and `checkSelected`.
+  - `extractElementData` option `includeComputedStyles`.
+- **Components:**
+  - `{ exact: true }` on dropdown `selectByText`, tabs `selectTabByText`, table `findRowByCellText`, combobox `selectRowByCellText` and radio group `selectByLabelText`. It matches the whole trimmed text, case-sensitive.
+  - `panel?: Locator` on `createDropdown` and `createComboboxWithGrid`.
+  - `searchInputSelector` on `createDropdown`.
+  - `bodyRowSelector` on `createTableComponent`; `"tbody tr"` skips the header row.
+  - `waitForVisible(timeout?)` on every component, and `tabs.getActivePanel()`.
+  - `ComponentOptions.timeout` now works and wins over `defaultTimeout`.
+- **Page objects:**
+  - `measureNavigate()`, which always returns `{ result, duration, name }`.
+  - `cleanup({ clearStorage?, waitForNetworkIdle? })`.
+  - The `safeClick`, `safeFill`, `handleDialog` and `waitForNetworkRequest` wrappers accept every option of the helpers they wrap.
+  - Typed `getBy*` overloads.
+  - Methods work when destructured, and a replaced `waitForReady` or `navigate` is still used by the other methods.
+- **Locator decorator:**
+  - `isEnabledAndVisible(options?)`.
+  - `EnhancedLocator<TCustom>`, `CustomLocatorMethod<TCustom>` and `createEnhancedLocator<TCustom>()` are generic.
+  - `extendPage<P = any>()` is generic, and the new `EnhancedPage` type can be passed to it.
+- **Types:**
+  - New: `ComponentTextMatchOptions`, `PageObjectCleanupOptions`, `PageObjectNavigateOptions`, `PageObjectLocatorFactories`, `EnhancedLocatorMethods`, `TypedEnhancedLocator<T>`, `ToolsConfig`.
+  - `AccessibilityData` gains `accessibleName` and `accessibleDescription`.
+  - `ElementData` gains `style_*` and attribute keys.
+  - `DialogOptions` gains `timeout` and `requireDialog`; `FileUploadOptions` gains `uploadTimeout`.
+  - Helpers now use the named option types: `DialogOptions`, `ScrollOptions`, `ScreenshotOptions`, `PageIdleOptions`, `NetworkRequestOptions`, `RetryOptions`, `NavigationOptions` and others.
+
+### Deprecated
+
+These still work and will be removed in 1.0.
+
+- `waitForVisibleWithRetry`: use `expect(locator).toBeVisible({ timeout })`.
+- Page object `first()`, `last()` and `nth()`: use `locator.first()`, `last()` and `nth()`.
+- Page object `waitForSelector()`: use `locator(selector).waitFor()`.
+- Enhanced `isEnabled()`: use `isEnabledAndVisible()`. It shadows the native `Locator.isEnabled` with different semantics.
+- `AccessibilityData.label` and `description`: use `accessibleName` and `accessibleDescription`.
+- `ElementData.attributes` and `styles`, which were never returned.
+- `PerformanceMetrics.context.error` as a failure flag: use `failed`.
+- Options that never had an effect: `AccessibilityOptions.checkFocusable`, `NetworkMonitoringOptions.trackPerformance`, `NetworkRequestOptions.urlPattern`, `ComponentOptions.selector`, `ComponentOptions.enableAccessibilityChecks`, `DropdownOptions.searchable`, `ComboboxWithGridOptions.searchable` and `TableComponentOptions.includeHeaders`.
+- Unused types: `WaitOptions`, `StorageOptions`, `TableExtractionOptions`, `TestDataOptions`, `Result` and `BulkResult`.
+
+### Fixed
+
+- `isEnhancedLocator` returns `true` for locators created with `enableEnhancedMethods: false`, and `getOriginalLocator` returns the wrapped Playwright locator for them.
+- Enhanced `isEnabled({ timeout })` uses the timeout instead of always waiting 5 s.
+
+### Behaviour changes you may notice
+
+- **Options that used to be ignored now take effect when passed:** `PageIdleOptions.noMutations`, `analyzeSlowRequests: false`, the `check*` accessibility flags, `includeComputedStyles`, `maxFileSize`, `sourcePosition`/`targetPosition` (including through the enhanced locator's `dragTo`) and the screenshot options.
+- **`measurePerformance` decorator:** a decorated method that returns a plain value now returns it synchronously. It used to always return a promise, which contradicted the declared types. Async methods are unchanged.
+- **New required members on exported interfaces:** `ComponentBase` has `waitForVisible`, and `Tabs` has `getActivePanel`. These only matter to code that implements the interfaces by hand.
+- **More precise return types:** `extractTableData` calls with a visible `format`, and the network monitor's `getReport()`, now return more specific types. Code that cast the result to a different shape may need updating.
+
 ## 0.1.9
 
 Bug-fix and packaging release. No public signature was removed or narrowed; the only signature changes add optional parameters or widen option types. Calls that now behave differently because they do what their names and docs say are listed under "Behaviour fixes you may notice".

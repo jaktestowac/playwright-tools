@@ -50,6 +50,10 @@ await handleDialog(page, () => page.getByRole("button", { name: "Leave" }).click
 | `timeout` | `100` | How long to wait for the dialog after the action resolves (ms). Raise it when the dialog opens asynchronously, e.g. after a fetch or `setTimeout` |
 | `requireDialog` | `false` | Throw if no dialog appeared within `timeout`. With `false`, the call returns `null` |
 
+The options type is exported as `DialogOptions`. `timeout` here is a short wait after the action, so it does not follow `configureTools({ defaultTimeout })`.
+
+Since 0.2.0 the action may resolve to any value, so `() => page.evaluate(() => confirm("Sure?"))` works without wrapping.
+
 The dialog is always answered, even when `expectedMessage` does not match, so the page is never left blocked. The failed match is thrown from `handleDialog` itself.
 
 ## Modal Dialog Management

@@ -104,6 +104,20 @@ const rawData = await extractTableData(page.locator('#users-table'), {
 // ]
 ```
 
+### Return types (0.2.0)
+
+`extractTableData` has overloads, so TypeScript knows the shape from the options you pass:
+
+| Options | Return type |
+| --- | --- |
+| none, or `format: 'object'` | `Promise<Record<string, string>[]>` |
+| `format: 'object'` (or none) with `transformCell` | `Promise<Record<string, unknown>[]>` |
+| `format: 'array'` | `Promise<string[][]>` |
+| `format: 'array'` with `transformCell` | `Promise<unknown[][]>` |
+| an options value typed as `ExtractTableDataOptions` | `Promise<unknown[][] \| Record<string, unknown>[]>` (as before) |
+
+The runtime result is unchanged; only the types are more precise, so `const rows: string[][] = await extractTableData(table, { format: 'array' })` compiles without a cast. A cast to the other format's type (which was always wrong at runtime) is now a compile error.
+
 ## Row and Column Operations
 
 ```typescript

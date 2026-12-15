@@ -1,8 +1,15 @@
 import type { Page, Locator } from "@playwright/test";
+import { getDefaultTimeout } from "./config";
+import type { DragDropOptions, FileUploadOptions, KeyboardComboOptions } from "./types";
 
 /**
  * Perform keyboard shortcuts and key combinations safely.
  * Handles common keyboard interactions with proper timing and error handling.
+ *
+ * Prefer Playwright's built-in `locator.press('Control+A')` or `page.keyboard.press('Control+A')` when you
+ * do not need a pause between the modifier keys: both accept the same `Modifier+Key` syntax.
+ * This helper is useful for `delay` (modifiers held down one by one) and for releasing the modifiers
+ * even when the main key fails.
  *
  * @param page - The Playwright page instance
  * @param keys - Key combination (e.g., 'Control+C', 'Meta+V', 'Escape')
@@ -20,14 +27,7 @@ import type { Page, Locator } from "@playwright/test";
  * }); // Paste in specific field
  * ```
  */
-export async function pressKeyCombo(
-  page: Page,
-  keys: string,
-  options?: {
-    delay?: number;
-    element?: Locator;
-  },
-) {
+export async function pressKeyCombo(page: Page, keys: string, options?: KeyboardComboOptions) {
   if (options?.element) {
     await options.element.focus();
   }
@@ -80,11 +80,18 @@ export async function pressKeyCombo(
  * Perform drag and drop operation between two elements.
  * Handles the complete drag and drop sequence with proper timing.
  *
+ * Prefer Playwright's built-in `source.dragTo(target)` when the page reacts to a plain drag: it runs
+ * the actionability checks and is shorter. This helper is useful when the page needs several
+ * intermediate mouse moves (`steps`) or pauses between them (`delay`), e.g. sortable lists that only
+ * react after the pointer has moved a few pixels.
+ *
  * @param source - The source element to drag from
  * @param target - The target element to drop to
  * @param options - Optional configuration object
- * @param options.steps - Number of intermediate steps for smooth dragging
- * @param options.delay - Delay between drag steps (in milliseconds)
+ * @param options.steps - Number of intermediate steps for smooth dragging (default: 5)
+ * @param options.delay - Delay between drag steps (in milliseconds, default: 100)
+ * @param options.sourcePosition - Point to grab, relative to the top-left corner of the source (default: its center)
+ * @param options.targetPosition - Point to drop on, relative to the top-left corner of the target (default: its center)
  * @returns Promise that resolves when drag and drop is complete
  *
  * @example
@@ -96,20 +103,15 @@ export async function pressKeyCombo(
  * );
  * ```
  */
-export async function dragAndDrop(
-  source: Locator,
-  target: Locator,
-  options?: {
-    steps?: number;
-    delay?: number;
-  },
-) {
+export async function dragAndDrop(source: Locator, target: Locator, options?: DragDropOptions) {
   const steps = Math.max(1, options?.steps ?? 5);
   const delay = options?.delay ?? 100;
+  const sourcePosition = options?.sourcePosition;
+  const targetPosition = options?.targetPosition;
 
   // Hover first: it scrolls the source into view, which moves both elements.
   // Bounding boxes read before the scroll would point at stale coordinates.
-  await source.hover();
+  await (sourcePosition ? source.hover({ position: sourcePosition }) : source.hover());
 
   const sourceBox = await source.boundingBox();
   const targetBox = await target.boundingBox();
@@ -118,10 +120,10 @@ export async function dragAndDrop(
     throw new Error("Could not get bounding boxes for drag and drop elements");
   }
 
-  const sourceCenterX = sourceBox.x + sourceBox.width / 2;
-  const sourceCenterY = sourceBox.y + sourceBox.height / 2;
-  const targetCenterX = targetBox.x + targetBox.width / 2;
-  const targetCenterY = targetBox.y + targetBox.height / 2;
+  const sourceCenterX = sourceBox.x + (sourcePosition ? sourcePosition.x : sourceBox.width / 2);
+  const sourceCenterY = sourceBox.y + (sourcePosition ? sourcePosition.y : sourceBox.height / 2);
+  const targetCenterX = targetBox.x + (targetPosition ? targetPosition.x : targetBox.width / 2);
+  const targetCenterY = targetBox.y + (targetPosition ? targetPosition.y : targetBox.height / 2);
 
   // Start drag
   await source.page().mouse.down();
@@ -137,7 +139,7 @@ export async function dragAndDrop(
   }
 
   // Complete drop
-  await target.hover();
+  await (targetPosition ? target.hover({ position: targetPosition }) : target.hover());
   await source.page().mouse.up();
 }
 
@@ -152,10 +154,13 @@ export async function dragAndDrop(
  *   `.progress-bar`, `[data-testid="upload-progress"]`, `.uploading`, `.file-upload-progress`) to appear
  *   (up to 5 s) and then disappear (up to `uploadTimeout`). Never throws: if no indicator appears, or one is
  *   still visible after `uploadTimeout`, the call simply returns.
- * @param options.uploadTimeout - Maximum time to wait for the indicators to disappear (in milliseconds, default 30000)
+ * @param options.uploadTimeout - Maximum time to wait for the indicators to disappear (in milliseconds).
+ *   Default: the library default timeout, 30000 unless changed with `configureTools({ defaultTimeout })`.
  * @param options.validateFileTypes - Whether to validate file extensions (needs `allowedTypes` too)
  * @param options.allowedTypes - Allowed file extensions, e.g. `['.pdf', '.jpg']`. Compared case-insensitively;
  *   the leading dot is optional. Only checked when `validateFileTypes` is true.
+ * @param options.maxFileSize - Maximum size of each file in bytes. A larger (or missing) file makes the call
+ *   throw before anything is uploaded. Not checked when omitted.
  * @returns Promise that resolves when upload is complete
  *
  * @example
@@ -167,21 +172,13 @@ export async function dragAndDrop(
  *     waitForUpload: true,
  *     validateFileTypes: true,
  *     allowedTypes: ['.pdf', '.jpg', '.png'],
+ *     maxFileSize: 5 * 1024 * 1024,
  *     uploadTimeout: 30000
  *   }
  * );
  * ```
  */
-export async function handleFileUpload(
-  fileInput: Locator,
-  filePaths: string[],
-  options?: {
-    waitForUpload?: boolean;
-    uploadTimeout?: number;
-    validateFileTypes?: boolean;
-    allowedTypes?: string[];
-  },
-) {
+export async function handleFileUpload(fileInput: Locator, filePaths: string[], options?: FileUploadOptions) {
   // Validate file types if requested
   if (options?.validateFileTypes && options?.allowedTypes) {
     const allowed = options.allowedTypes.map(normalizeExtension);
@@ -196,12 +193,16 @@ export async function handleFileUpload(
     }
   }
 
+  if (options?.maxFileSize !== undefined) {
+    await checkFileSizes(filePaths, options.maxFileSize);
+  }
+
   // Upload files
   await fileInput.setInputFiles(filePaths);
 
   // Wait for upload completion if requested
   if (options?.waitForUpload) {
-    const timeout = options?.uploadTimeout ?? 30000;
+    const timeout = options?.uploadTimeout ?? getDefaultTimeout();
     const page = fileInput.page();
 
     // Common selectors for upload progress indicators
@@ -242,6 +243,17 @@ export async function handleFileUpload(
             .catch(() => {}),
         ),
       );
+    }
+  }
+}
+
+async function checkFileSizes(filePaths: string[], maxFileSize: number): Promise<void> {
+  // Loaded only when the option is used, so the module keeps no Node-only import otherwise.
+  const { stat } = await import("fs/promises");
+  for (const filePath of filePaths) {
+    const { size } = await stat(filePath);
+    if (size > maxFileSize) {
+      throw new Error(`File ${filePath} is ${size} bytes, larger than the allowed maxFileSize of ${maxFileSize} bytes`);
     }
   }
 }

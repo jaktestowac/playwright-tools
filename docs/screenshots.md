@@ -39,6 +39,26 @@ await takeDebugScreenshot(page, 'form-validation-error', {
 await takeElementScreenshot(page.locator('.chart'), 'sales-chart');
 ```
 
+## `takeTimestampedScreenshot` options (0.2.0)
+
+`takeTimestampedScreenshot(page, name, options)` and `debugScreenshot` accept the `ScreenshotOptions` type:
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `path` | current directory | Directory the file is saved in |
+| `fullPage` | `true` | Capture the full scrollable page |
+| `clip` | — | Capture only this area |
+| `omitBackground` | `false` | Transparent background (PNG only) |
+| `type` | `'png'` | `'png'` or `'jpeg'`; also sets the file extension |
+| `quality` | — | JPEG quality, 0-100 |
+
+```typescript
+await takeTimestampedScreenshot(page, 'hero', { type: 'jpeg', quality: 80, fullPage: false });
+// Saves: hero-2025-06-22T10-30-45-123Z.jpeg
+```
+
+Without the new options, the screenshot is taken exactly as before (`.png`, full page).
+
 ## Timestamped Screenshots
 
 ```typescript

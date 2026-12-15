@@ -1,15 +1,30 @@
 /**
- * Custom error class for playwright-tools specific errors
+ * Blocks type inference from a parameter (a `NoInfer` that also works before TypeScript 5.4),
+ * so `C` comes from an explicit type argument or its default, never from the argument passed.
  */
-export class PlaywrightToolsError extends Error {
-  public code: string;
-  public context: Record<string, any>;
+type NoInferContext<C> = [C][C extends any ? 0 : never];
 
-  constructor(message: string, code: string, context?: Record<string, any>) {
+/**
+ * Custom error class for playwright-tools specific errors.
+ *
+ * `C` types `context`. It defaults to `Record<string, any>` and is not inferred from the constructor
+ * argument, so existing code keeps that type; pass it explicitly for a typed context:
+ *
+ * @example
+ * ```typescript
+ * const error = new PlaywrightToolsError<{ selector: string }>("Not found", "ELEMENT_NOT_FOUND", { selector: "#id" });
+ * error.context.selector; // string
+ * ```
+ */
+export class PlaywrightToolsError<C = Record<string, any>> extends Error {
+  public code: string;
+  public context: C;
+
+  constructor(message: string, code: string, context?: NoInferContext<C>) {
     super(message);
     this.name = "PlaywrightToolsError";
     this.code = code;
-    this.context = context || {};
+    this.context = (context || {}) as C;
   }
 }
 
@@ -33,14 +48,16 @@ export const ERROR_CODES = {
 } as const;
 
 /**
- * Creates a standardized error with context
+ * Creates a standardized error with context.
+ * Pass a type argument for a typed `context`: `createError<{ url: string }>(msg, "NAVIGATION_FAILED", { url })`.
+ * Without one the result is `PlaywrightToolsError<Record<string, any>>`, as before.
  */
-export function createError(
+export function createError<C = Record<string, any>>(
   message: string,
   code: keyof typeof ERROR_CODES,
-  context?: Record<string, any>,
-): PlaywrightToolsError {
-  return new PlaywrightToolsError(message, ERROR_CODES[code], context);
+  context?: NoInferContext<C>,
+): PlaywrightToolsError<C> {
+  return new PlaywrightToolsError<C>(message, ERROR_CODES[code], context);
 }
 
 /**
@@ -163,7 +180,7 @@ export function isRetryableError(error: Error): boolean {
 /**
  * Formats error messages for better debugging
  */
-export function formatErrorMessage(error: PlaywrightToolsError): string {
+export function formatErrorMessage(error: PlaywrightToolsError<any>): string {
   const parts = [`[${error.code}] ${error.message}`];
 
   if (error.context && Object.keys(error.context).length > 0) {
@@ -176,7 +193,7 @@ export function formatErrorMessage(error: PlaywrightToolsError): string {
 /**
  * Logs errors with structured information
  */
-export function logError(error: PlaywrightToolsError, operation?: string): void {
+export function logError(error: PlaywrightToolsError<any>, operation?: string): void {
   const logData = {
     timestamp: new Date().toISOString(),
     operation,

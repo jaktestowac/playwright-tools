@@ -1,4 +1,5 @@
 import type { Locator } from "@playwright/test";
+import { getDefaultTimeout } from "./config";
 
 /**
  * Wait for specific text to appear in any of the provided locators.
@@ -7,7 +8,7 @@ import type { Locator } from "@playwright/test";
  * @param locators - Array of Playwright locators to search for the text
  * @param text - The text to search for (partial match)
  * @param options - Optional configuration object
- * @param options.timeout - Maximum time to wait for the text to appear (default: 30000ms)
+ * @param options.timeout - Maximum time to wait for the text to appear (default: `configureTools` `defaultTimeout`, 30000ms; capped at 300000ms)
  * @returns Promise that resolves to the locator that contains the text. When a locator matches several
  *   elements, the matching element is returned as `locator.nth(index)`.
  * @throws Error if text is not found within the timeout period
@@ -29,7 +30,7 @@ export async function waitForTextInAnyElement(
   options?: { timeout?: number },
 ): Promise<Locator> {
   // Validate and sanitize timeout to prevent infinite loops
-  const maxTimeout = Math.max(10, Math.min(options?.timeout ?? 30000, 300000)); // Cap at 5 minutes
+  const maxTimeout = Math.max(10, Math.min(options?.timeout ?? getDefaultTimeout(), 300000)); // Cap at 5 minutes
   const startTime = Date.now();
   const pollInterval = 100; // Fixed polling interval
 
@@ -68,7 +69,7 @@ export async function waitForTextInAnyElement(
  *
  * @param conditions - Array of async functions that represent wait conditions
  * @param options - Optional configuration object
- * @param options.timeout - Maximum time to wait for any condition (in milliseconds)
+ * @param options.timeout - Maximum time to wait for any condition in ms (default: `configureTools` `defaultTimeout`, 30000)
  * @returns Promise that resolves with the index of the first condition that was met
  * @throws An `AggregateError` (a plain `Error` with an `errors` array where `AggregateError` is missing)
  *   when the timeout passes, or as soon as every condition has rejected. `errors` holds the rejection
@@ -89,7 +90,7 @@ export async function waitForAnyCondition(
   conditions: (() => Promise<void>)[],
   options?: { timeout?: number },
 ): Promise<number> {
-  const timeout = options?.timeout ?? 30000;
+  const timeout = options?.timeout ?? getDefaultTimeout();
 
   return new Promise<number>((resolve, reject) => {
     const failures: { index: number; error: unknown }[] = [];

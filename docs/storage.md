@@ -38,6 +38,18 @@ await clearLocalStorage(page);
 await clearSessionStorage(page);
 ```
 
+## `handleStorage`
+
+```typescript
+await handleStorage(page, 'set', 'userToken', 'abc123');            // localStorage
+const token = await handleStorage(page, 'get', 'userToken');
+await handleStorage(page, 'set', 'step', '2', 'session');           // sessionStorage
+await handleStorage(page, 'remove', 'userToken');
+await handleStorage(page, 'clear');
+```
+
+The storage type is the fifth argument (`'local'`, the default, or `'session'`). The exported `StorageOptions` type was never used by this helper and is deprecated since 0.2.0.
+
 ## localStorage Management
 
 ```typescript

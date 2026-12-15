@@ -59,7 +59,31 @@ await uploadFile(page.locator('#avatar-upload'), './avatar.png', {
 });
 ```
 
+### `handleFileUpload`
+
+```typescript
+await handleFileUpload(page.getByLabel('Upload files'), ['./docs/report.pdf'], {
+  validateFileTypes: true,
+  allowedTypes: ['.pdf', '.png'],
+  maxFileSize: 5 * 1024 * 1024, // 0.2.0: bytes per file; a larger file throws before anything is uploaded
+  waitForUpload: true,
+  uploadTimeout: 60_000,
+});
+```
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `waitForUpload` | `false` | Wait for a common progress indicator to appear and disappear. Never throws |
+| `uploadTimeout` | default timeout (30000) | How long to wait for the indicators to disappear (ms). The default follows `configureTools({ defaultTimeout })` |
+| `validateFileTypes` / `allowedTypes` | — | Check extensions (case-insensitive, the dot is optional) |
+| `maxFileSize` | — | *(0.2.0)* Maximum size of each file in bytes |
+
+The options type is exported as `FileUploadOptions`.
+
 ## Drag & Drop
+
+Prefer Playwright's built-in `source.dragTo(target)` when the page reacts to a plain drag. `dragAndDrop` is for pages that need several intermediate mouse moves (`steps`, default 5) or pauses between them (`delay`, default 100 ms).
+`sourcePosition` and `targetPosition` (0.2.0) are points relative to the top-left corner of each element; without them the centers are used. The options type is exported as `DragDropOptions`.
 
 ```typescript
 // Basic drag and drop
@@ -81,6 +105,8 @@ await dragAndDrop(
 ```
 
 ## Keyboard Shortcuts
+
+`pressKeyCombo(page, 'Control+A', { element, delay })` focuses `element`, holds the modifiers, presses the key and always releases the modifiers. Prefer Playwright's built-in `locator.press('Control+A')` or `page.keyboard.press('Control+A')` when you need no `delay` between the modifiers. The options type is exported as `KeyboardComboOptions`.
 
 ```typescript
 // Common shortcuts

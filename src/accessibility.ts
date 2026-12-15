@@ -1,4 +1,5 @@
 import type { Locator } from "@playwright/test";
+import type { AccessibilityOptions } from "./types";
 
 /**
  * Check accessibility properties of an element.
@@ -9,7 +10,14 @@ import type { Locator } from "@playwright/test";
  * @param options.checkRole - Whether to validate the ARIA role
  * @param options.checkLabel - Whether to validate accessible name/label
  * @param options.checkDescription - Whether to validate description
- * @returns Promise that resolves to accessibility information
+ * @param options.checkExpanded - Add `expanded` (`aria-expanded`, or `open` on `<details>`)
+ * @param options.checkPressed - Add `pressed` (`aria-pressed`; `"mixed"` reads as false)
+ * @param options.checkChecked - Add `checked` (native checkbox/radio state, else `aria-checked`;
+ *   `"mixed"` and indeterminate read as false)
+ * @param options.checkSelected - Add `selected` (native `<option>` state, else `aria-selected`)
+ * @param options.checkFocusable - Deprecated, no effect: `focusable` is always returned
+ * @returns Promise that resolves to accessibility information (see `AccessibilityData`). The state keys
+ *   (`expanded`, `pressed`, `checked`, `selected`) are left out when the element has no such state.
  *
  * @example
  * ```typescript
@@ -21,14 +29,7 @@ import type { Locator } from "@playwright/test";
  * expect(a11y.accessibleName).toBeTruthy();
  * ```
  */
-export async function checkAccessibility(
-  locator: Locator,
-  options?: {
-    checkRole?: boolean;
-    checkLabel?: boolean;
-    checkDescription?: boolean;
-  },
-) {
+export async function checkAccessibility(locator: Locator, options?: AccessibilityOptions) {
   const a11yInfo: Record<string, any> = {};
 
   if (options?.checkRole) {
@@ -46,6 +47,20 @@ export async function checkAccessibility(
 
   // Check if element is focusable
   a11yInfo.focusable = await locator.evaluate(isFocusable);
+
+  // State keys are added after `focusable`, so a result without them keeps its old key order.
+  const wanted = {
+    expanded: !!options?.checkExpanded,
+    pressed: !!options?.checkPressed,
+    checked: !!options?.checkChecked,
+    selected: !!options?.checkSelected,
+  };
+  if (wanted.expanded || wanted.pressed || wanted.checked || wanted.selected) {
+    const states = await locator.evaluate(ariaStates);
+    for (const key of ["expanded", "pressed", "checked", "selected"] as const) {
+      if (wanted[key] && states[key] !== undefined) a11yInfo[key] = states[key];
+    }
+  }
 
   return a11yInfo;
 }
@@ -225,6 +240,42 @@ function computeAccessibleDescription(el: Element): string | null {
     if (text) return text;
   }
   return el.getAttribute("title");
+}
+
+/**
+ * Expanded/pressed/checked/selected state of the element; a key is undefined when the element has
+ * no such state. Native state wins over ARIA attributes; "mixed" reads as false.
+ */
+function ariaStates(el: Element): {
+  expanded?: boolean;
+  pressed?: boolean;
+  checked?: boolean;
+  selected?: boolean;
+} {
+  const aria = (name: string): boolean | undefined => {
+    const value = el.getAttribute(name);
+    if (value === null) return undefined;
+    const normalized = value.trim().toLowerCase();
+    if (normalized === "true") return true;
+    if (normalized === "false" || normalized === "mixed") return false;
+    return undefined; // "undefined" or an invalid value: no state
+  };
+  const tag = el.tagName;
+  const type = (el.getAttribute("type") || "").toLowerCase();
+
+  let checked = aria("aria-checked");
+  if (tag === "INPUT" && (type === "checkbox" || type === "radio")) {
+    const input = el as HTMLInputElement;
+    checked = input.indeterminate ? false : input.checked;
+  }
+
+  let selected = aria("aria-selected");
+  if (tag === "OPTION") selected = (el as HTMLOptionElement).selected;
+
+  let expanded = aria("aria-expanded");
+  if (expanded === undefined && tag === "DETAILS") expanded = (el as HTMLDetailsElement).open;
+
+  return { expanded, pressed: aria("aria-pressed"), checked, selected };
 }
 
 /** Whether the element can receive keyboard focus. */

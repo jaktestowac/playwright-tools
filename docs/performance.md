@@ -17,11 +17,11 @@ Performance testing is essential for web applications. This module helps you cap
 ## Basic Usage
 
 ```typescript
-import { 
-  measurePageLoad, 
+import {
+  measurePageLoad,
   trackResourceUsage,
   startPerformanceMonitoring,
-  getPerformanceMetrics 
+  getPerformanceMetrics,
 } from "playwright-tools/performance";
 
 // Measure page load time
@@ -37,6 +37,45 @@ const metrics = await getPerformanceMetrics(page);
 expect(metrics.loadTime).toBeLessThan(3000); // Under 3 seconds
 expect(metrics.totalBytes).toBeLessThan(1024 * 1024); // Under 1MB
 ```
+
+## PerformanceMonitor and measurePerformance
+
+```typescript
+import { performanceMonitor, measurePerformance, PerformanceMonitor } from "playwright-tools/performance";
+
+const monitor = new PerformanceMonitor();
+await monitor.measure(() => page.goto("/dashboard"), "goto-dashboard");
+const sorted = monitor.measureSync(() => rows.sort(), "sort-rows");
+
+const [metric] = monitor.getMetrics("goto-dashboard");
+if (metric.failed) console.log("navigation failed");
+console.log(monitor.getSummary("goto-dashboard").errorCount);
+```
+
+A failed measurement records `failed: true` on its `PerformanceMetrics`. It still also writes
+`context.error = true` for older code; that flag is deprecated, read `failed` instead. `getSummary().errorCount`
+and `PerformanceAlertMonitor` error alerts count a metric when either is set.
+
+The `measurePerformance` decorator (legacy `experimentalDecorators`) records every call in the global
+`performanceMonitor`:
+
+```typescript
+class Checkout {
+  @measurePerformance("checkout.total")
+  total(items: number[]) {
+    return items.reduce((a, b) => a + b, 0); // still returns a number
+  }
+
+  @measurePerformance()
+  async submit() {
+    await this.page.click("#pay"); // returns a promise, timed until it settles
+  }
+}
+```
+
+Since 0.2.0 a decorated method that returns a plain value returns it synchronously, and a synchronous
+throw is rethrown synchronously. Before, every decorated method returned a promise, which did not match
+its declared type. Methods that return a promise behave as before.
 
 ## Performance Metrics
 
