@@ -1,6 +1,6 @@
 {
   "name": "playwright-tools",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "description": "🎭 A collection of utilities for Playwright TypeScript",
   "main": "dist/index.js",
   "module": "dist/index.mjs",
